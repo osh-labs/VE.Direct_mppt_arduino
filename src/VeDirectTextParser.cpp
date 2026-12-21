@@ -14,6 +14,7 @@ VeDirectTextParser::VeDirectTextParser()
 
 void VeDirectTextParser::reset() {
     _state          = IDLE;
+    _resumeState    = IDLE;
     _checksum       = 0;
     _nameIdx        = 0;
     _valueIdx       = 0;
@@ -70,8 +71,10 @@ void VeDirectTextParser::commitField(const char* name, const char* value) {
 bool VeDirectTextParser::parse(uint8_t inbyte) {
     // A ':' anywhere except while reading the single checksum byte marks the
     // start of an interleaved HEX frame. (The checksum byte can legitimately be
-    // 0x3A ':', so it must not be treated as a HEX start.)
-    if (inbyte == ':' && _state != CHECKSUM) {
+    // 0x3A ':', so it must not be treated as a HEX start.) Remember where the
+    // Text frame was, so parsing resumes there once the HEX frame ends (§6.4).
+    if (inbyte == ':' && _state != CHECKSUM && _state != RECORD_HEX) {
+        _resumeState = _state;
         _state = RECORD_HEX;
     }
 
@@ -153,27 +156,19 @@ bool VeDirectTextParser::parse(uint8_t inbyte) {
         return true;                        // one frame completed
     }
 
-    case RECORD_HEX:
-        // A HEX frame interrupts (and abandons) any in-progress Text frame;
-        // discard the partial Text scratch so it cannot be mistaken for a
-        // completed frame once Text parsing resumes.
-        if (_hexSink) {
-            if (_hexSink(inbyte, _hexCtx)) {
-                _scratch  = VeDirectData();
-                _checksum = 0;
-                _overflow = false;
-                _state    = IDLE;
-            }
-        } else {
-            // No sink registered: just skip the HEX frame.
-            if (inbyte == '\n') {
-                _scratch  = VeDirectData();
-                _checksum = 0;
-                _overflow = false;
-                _state    = IDLE;
-            }
+    case RECORD_HEX: {
+        // A HEX frame interrupts an in-progress Text frame without ending it
+        // (§6.4): the scratch fields and running checksum are kept, and Text
+        // parsing resumes in the state it was in before the ':'. HEX bytes are
+        // excluded from the Text checksum, so a resumed frame still validates
+        // only if every Text byte arrived intact.
+        bool hexDone = _hexSink ? _hexSink(inbyte, _hexCtx)
+                                : (inbyte == '\n');  // no sink: skip the frame
+        if (hexDone) {
+            _state = _resumeState;
         }
         break;
+    }
     }
 
     return false;

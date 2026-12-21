@@ -698,6 +698,7 @@ Test `VeDirectTextParser` in isolation using synthetic frame data. No hardware r
 | Partial frame | Incomplete frame followed by complete frame | No stale data; clean parse of second frame |
 | Buffer overflow | Label or value exceeding buffer size | Frame discarded; state machine resets |
 | Multi-frame sequence | N consecutive frames | State resets cleanly between each frame |
+| HEX inside a Text frame | HEX frame between records, or inside a value | Text frame resumes and validates; a corrupt Text byte still fails the checksum (§6.4) |
 | All CS values | Synthetic frames with each CS code | Correct `chargeState` integer in struct |
 | Yield conversion | `H20` field with known 0.01kWh value | Correct Wh conversion in struct |
 

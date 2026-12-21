@@ -201,6 +201,49 @@ void test_negative_current() {
     TEST_ASSERT_EQUAL_INT32(-2500, p.data().battI_mA);
 }
 
+// Spec §6.4: a HEX frame inside a Text frame does not end it. These tests run
+// with no HEX sink registered, so the parser skips the HEX bytes itself.
+static const char kHexLine[] = ":A0102000543\n";
+
+void test_hex_between_records_resumes_frame() {
+    VeDirectTextParser p;
+    std::string frame = makeFrame(sampleFields());
+    // Insert the HEX frame just before the "\r\nCS\t3" record.
+    frame.insert(frame.find("\r\nCS\t"), kHexLine);
+    int frames = feedAll(p, frame);
+    TEST_ASSERT_EQUAL_INT(1, frames);
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT32(26201, p.data().battV_mV);  // before the HEX frame
+    TEST_ASSERT_EQUAL_INT(3, p.data().chargeState);     // after it
+    TEST_ASSERT_EQUAL_INT(77, p.data().daySequence);
+}
+
+void test_hex_mid_value_resumes_frame() {
+    VeDirectTextParser p;
+    std::string frame = makeFrame(sampleFields());
+    // Split the value "38000" of VPV in two.
+    frame.insert(frame.find("VPV\t38") + 6, kHexLine);
+    feedAll(p, frame);
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT32(38000, p.data().panelV_mV);
+}
+
+void test_hex_interrupt_keeps_checksum_guard() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(sampleFields()));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+
+    // Corrupt a Text byte after the HEX frame: the resumed frame must fail.
+    auto fields = sampleFields();
+    for (auto& kv : fields) if (kv.first == "V") kv.second = "12345";
+    std::string frame = makeFrame(fields);
+    frame.insert(frame.find("\r\nCS\t"), kHexLine);
+    frame[frame.find("PPV\t35") + 4] = '9';
+    feedAll(p, frame);
+    TEST_ASSERT_FALSE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT32(26201, p.data().battV_mV);  // previous frame kept
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_valid_frame);
@@ -212,5 +255,8 @@ int main(int, char**) {
     RUN_TEST(test_all_cs_values);
     RUN_TEST(test_yield_conversion);
     RUN_TEST(test_negative_current);
+    RUN_TEST(test_hex_between_records_resumes_frame);
+    RUN_TEST(test_hex_mid_value_resumes_frame);
+    RUN_TEST(test_hex_interrupt_keeps_checksum_guard);
     return UNITY_END();
 }
