@@ -244,6 +244,33 @@ void test_hex_interrupt_keeps_checksum_guard() {
     TEST_ASSERT_EQUAL_INT32(26201, p.data().battV_mV);  // previous frame kept
 }
 
+// Issue #6: a numeric field with no digits, or with trailing characters,
+// must not decode as 0 or as its leading digits. The frame is rejected and the
+// previous good frame is kept, even though the checksum passes.
+static void checkMalformedRejected(const char* label, const char* value) {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(sampleFields()));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+
+    auto fields = sampleFields();
+    for (auto& kv : fields) {
+        if (kv.first == "V") kv.second = "12345";
+        if (kv.first == label) kv.second = value;
+    }
+    int frames = feedAll(p, makeFrame(fields));
+    TEST_ASSERT_EQUAL_INT(1, frames);
+    TEST_ASSERT_FALSE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT32(26201, p.data().battV_mV);  // previous frame kept
+
+    // The next good frame parses normally.
+    feedAll(p, makeFrame(sampleFields()));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+}
+
+void test_empty_value_rejected()    { checkMalformedRejected("I", ""); }
+void test_trailing_chars_rejected() { checkMalformedRejected("PPV", "12x4"); }
+void test_non_digit_rejected()      { checkMalformedRejected("ERR", "--"); }
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_valid_frame);
@@ -258,5 +285,8 @@ int main(int, char**) {
     RUN_TEST(test_hex_between_records_resumes_frame);
     RUN_TEST(test_hex_mid_value_resumes_frame);
     RUN_TEST(test_hex_interrupt_keeps_checksum_guard);
+    RUN_TEST(test_empty_value_rejected);
+    RUN_TEST(test_trailing_chars_rejected);
+    RUN_TEST(test_non_digit_rejected);
     return UNITY_END();
 }

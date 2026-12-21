@@ -65,6 +65,7 @@ private:
     static const uint8_t kValueMax = 33;  // longest value + NUL
 
     void commitField(const char* name, const char* value);
+    bool parseInt(const char* s, int32_t* out);
 
     State   _state;
     State   _resumeState;              // Text state to return to after a HEX frame
@@ -74,6 +75,7 @@ private:
     char    _value[kValueMax];
     uint8_t _valueIdx;
     bool    _overflow;                 // label/value overflowed this frame
+    bool    _badValue;                 // a numeric field did not parse this frame
 
     // Fields are accumulated into a scratch struct and only copied into _data
     // once the frame's checksum validates.
