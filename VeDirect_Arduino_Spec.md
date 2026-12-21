@@ -54,7 +54,13 @@ Hosted separately from UnitedOSM. Suggested name: `VeDirect_Arduino`. Published 
 
 | Controller | Firmware tested | Notes |
 |---|---|---|
-| Victron BlueSolar MPPT 75/15 | TBD at bench test | Primary target for UnitedOSM |
+| Victron BlueSolar MPPT 75/15 | `175` (PID `0xA075`), with a port; see below | Primary target for UnitedOSM |
+
+**75/15, FW 175, bench results.** These come from a port of this library's Text parser and HEX codec, not from the library itself, so they do not test its Arduino wrapper (§8.4 has not been run):
+
+- **Identity:** PID `0xA075`, FW `175`. HEX Ping and AppVersion answered `0x4175`, and ProductId answered `0xA075`. Each answered in 8–13 ms.
+- **Text:** one frame every 1000 ms, 19 fields, every frame passing its checksum.
+- **Labels the parser ignores:** the frame carries `PID`, `FW`, `SER#`, `H19`, `H21`, `OR` and `H23`. `VeDirectData` therefore has no total yield (`H19`), maximum power today (`H21`) or off reason (`OR`).
 
 ### Expected Compatibility
 
@@ -790,7 +796,7 @@ const char* chargeStateToString(int cs) {
 | 1 | Verify all register addresses in `VeDirectRegisters` namespace against Victron VE.Direct HEX protocol document — particularly charger settings, load output voltage/current, and history registers | Before HEX implementation |
 | 2 | Confirm Serial1 maps to Notecarrier CX RX/TX header pins on Blues Swan — see UnitedOSM Hardware Spec §10.4 | Before bench test |
 | 3 | Determine async notification queue depth — default 4 entries; verify this is sufficient for typical controller notification burst | At bench test |
-| 4 | Confirm MPPT 75/15 firmware version constraints on HEX protocol support — some early firmware versions have limited HEX register coverage | At bench test |
+| 4 | Confirm MPPT 75/15 firmware version constraints on HEX protocol support — some early firmware versions have limited HEX register coverage | FW 175 answered Ping, AppVersion and ProductId through a port (§2). Earlier firmware untested |
 | 5 | String register read handling for SERIAL_NUMBER (`0x010A`) — HEX string reads require different value-length handling than numeric registers; design and test separately | Before v1.0 release |
 | 6 | Publish to Arduino Library Registry and PlatformIO Registry | At first stable release |
 | 7 | Validate expected-compatible controller list (75/10, 100/15, 100/20, SmartSolar series) — register map and frame format expected identical; confirm at bench test with available hardware | Community / future testing |
