@@ -35,6 +35,8 @@ namespace VeDirectHex {
 
     // Response nibbles (device -> host)
     constexpr uint8_t RSP_DONE         = 0x1;  // App-version / Product-id result
+    // Orion XS: frame or checksum error, payload 0xAAAA
+    constexpr uint8_t RSP_CHECKSUM_ERROR = 0x2;
     constexpr uint8_t RSP_UNKNOWN      = 0x3;
     constexpr uint8_t RSP_ERROR        = 0x4;  // frame error (payload 0xAAAA)
     constexpr uint8_t RSP_PING         = 0x5;  // ping reply (payload = version)

@@ -18,7 +18,9 @@
 #include <stdint.h>
 
 #include "VeDirectData.h"
+#include "VeDirectFields.h"
 #include "VeDirectRegisters.h"
+#include "VeDirectDeviceRegisters.h"
 #include "VeDirectTextParser.h"
 #include "VeDirectHexProtocol.h"
 
@@ -55,16 +57,33 @@ public:
 
     // CS field / device-state values (Text "CS", HEX register 0x0201).
     enum ChargeState : int {
-        CS_OFF              = 0,
-        CS_FAULT            = 2,
-        CS_BULK             = 3,
-        CS_ABSORPTION       = 4,
-        CS_FLOAT            = 5,
-        CS_STORAGE          = 6,
-        CS_EQUALIZE         = 7,
-        CS_STARTING         = 245,   // "Wake-up" in newer docs
-        CS_AUTO_EQUALIZE    = 247,
-        CS_EXTERNAL_CONTROL = 252
+        CS_OFF                 = 0,
+        CS_LOW_POWER           = 1,
+        CS_FAULT               = 2,
+        CS_BULK                = 3,
+        CS_ABSORPTION          = 4,
+        CS_FLOAT               = 5,
+        CS_STORAGE             = 6,
+        CS_EQUALIZE            = 7,
+        CS_INVERTING           = 9,
+        CS_POWER_SUPPLY        = 11,
+        CS_STARTING            = 245,   // "Wake-up" in newer docs
+        CS_REPEATED_ABSORPTION = 246,
+        CS_AUTO_EQUALIZE       = 247,
+        CS_BATTERY_SAFE        = 248,
+        CS_BLOCKED             = 250,
+        CS_EXTERNAL_CONTROL    = 252,
+        CS_UNAVAILABLE         = 255
+    };
+
+    // State of the non-blocking HEX request (see hexRequestGet()).
+    enum HexRequestStatus : uint8_t {
+        HEX_REQ_IDLE,      // no request made since begin() / attach()
+        HEX_REQ_PENDING,   // sent, waiting; resolved only by loop()
+        HEX_REQ_OK,        // reply received, flags == 0
+        HEX_REQ_FLAGS,     // reply received, flags != 0 (see hexRequestFlags())
+        HEX_REQ_ERROR,     // device answered Error (4), Checksum error (2) or Unknown (3)
+        HEX_REQ_TIMEOUT    // no reply in time; the request is not retried
     };
 
     VeDirectArduino();
@@ -82,6 +101,12 @@ public:
                unsigned long   baud      = 19200,
                unsigned long   timeoutMs = 3000);
 
+    // Use a stream the sketch has already configured (baud, pins, isolation).
+    // Never calls begin() on it. Probes for a valid Text block for up to
+    // probeTimeoutMs; 0 does one non-blocking service pass. Returns true if a
+    // valid block was seen. Like begin(), it drops any non-blocking request.
+    bool attach(Stream& stream, unsigned long probeTimeoutMs = 0);
+
     // Call from loop(). Processes all available serial bytes without blocking.
     // Returns true if a complete, checksum-valid Text frame was parsed during
     // this call.
@@ -98,9 +123,24 @@ public:
     // begin().
     unsigned long msSinceLastFrame() const;
 
+    // Every known Text field, each with its own state and receive time. Devices
+    // such as the SmartShunt split their fields over several blocks.
+    const VeDirectFields& fields() const { return _text.fields(); }
+
+    // One field in the unit the device sends, with its age as of now.
+    VeReading field(VeDirectFieldId id) const;
+
+    // Text blocks completed since construction, by validation result.
+    uint32_t validBlockCount() const { return _text.validBlockCount(); }
+    uint32_t invalidBlockCount() const { return _text.invalidBlockCount(); }
+
     // -------------------------------------------------------------------------
     // HEX Protocol — Generic Interface
     // -------------------------------------------------------------------------
+
+    // The blocking calls in this and the convenience section return false at
+    // once, without transmitting, while a non-blocking request is pending. An
+    // Error (4), Checksum error (2) or Unknown (3) reply also ends them at once.
 
     // Write a value to any HEX register. valueLen is the value width (1/2/4).
     // Blocks until a Set response or Error frame arrives, or timeoutMs elapses;
@@ -119,6 +159,25 @@ public:
     // Send a HEX Ping and wait for a Ping response. Returns true if the
     // controller responds within timeoutMs.
     bool hexPing(unsigned long timeoutMs = 500);
+
+    // -------------------------------------------------------------------------
+    // HEX Protocol — Non-blocking Request
+    // -------------------------------------------------------------------------
+
+    // Send one Get or Set and return without waiting; loop() resolves it. One
+    // request at a time: returns false and sends nothing when no stream is
+    // attached, a request is pending, or a blocking call is in progress (i.e.
+    // when called from an async callback). There is no retry.
+    bool hexRequestGet(uint16_t reg, unsigned long timeoutMs = 500);
+    bool hexRequestSet(uint16_t reg, uint32_t value, uint8_t valueLen = 1,
+                       unsigned long timeoutMs = 500);
+
+    // Outcome of the latest request. Kept until the next request starts.
+    HexRequestStatus hexRequestStatus() const { return _reqStatus; }
+    bool     hexRequestBusy() const { return _reqStatus == HEX_REQ_PENDING; }
+    uint16_t hexRequestRegister() const { return _reqReg; }
+    uint32_t hexRequestValue() const { return _reqValue; }  // valid for OK and FLAGS
+    uint8_t  hexRequestFlags() const { return _reqFlags; }
 
     // -------------------------------------------------------------------------
     // HEX Protocol — Async Notifications
@@ -140,7 +199,12 @@ public:
 
     // System info (use the dedicated Victron commands, not a register read).
     bool getProductId(uint16_t* pid, unsigned long timeoutMs = 500);
+    // getFirmwareVersion() does not work on devices with a 24-bit version (they
+    // answer Unknown); use getFirmwareVersion24() for those.
     bool getFirmwareVersion(uint16_t* ver, unsigned long timeoutMs = 500);
+
+    // Register 0x0102. *ver24 = 0xHHMMLL (vHH.MM; LL == 0xFF means release).
+    bool getFirmwareVersion24(uint32_t* ver24, unsigned long timeoutMs = 500);
 
     // Load output.
     bool setLoadOutput(LoadMode mode,  unsigned long timeoutMs = 500);
@@ -149,7 +213,8 @@ public:
     // Charger settings. Voltages in mV, currents in mA (converted to/from the
     // controller's 0.01 V / 0.1 A register units internally).
     // WARNING: these registers live in non-volatile memory — do not write them
-    // repeatedly from a control loop.
+    // repeatedly from a control loop. In particular setChargeCurrentLimit()
+    // writes the stored setting 0xEDF0 and must not be used for dynamic control.
     bool setChargeCurrentLimit(uint16_t mA,  unsigned long timeoutMs = 500);
     bool getChargeCurrentLimit(uint16_t* mA, unsigned long timeoutMs = 500);
     bool setAbsorptionVoltage(uint16_t mV,   unsigned long timeoutMs = 500);
@@ -182,7 +247,8 @@ public:
     bool setMaxAbsorptionTime(uint16_t centiHours, unsigned long timeoutMs = 500);
     bool getMaxAbsorptionTime(uint16_t* out,       unsigned long timeoutMs = 500);
 
-    // Charger on/off via remote control. setCharger() first (re-)enables the
+    // Charger on/off via remote control, for MPPTs. Not for the Orion XS:
+    // setCharger() writes 0x0202 before the mode. setCharger() first (re-)enables the
     // remote-control on/off feature (REMOTE_CONTROL_USED bit 1) and then writes
     // DEVICE_MODE. The enable mask is re-sent on every call by design: it clears
     // when the controller powers up, and the bits are set-only so a re-send is
@@ -215,7 +281,14 @@ private:
                      uint8_t expectResp, bool matchReg, uint16_t reg,
                      unsigned long timeoutMs);
 
-    HardwareSerial*    _serial;
+    // Transmit a non-blocking request and mark it pending.
+    bool _startRequest(const uint8_t* frame, size_t len, uint8_t expectResp,
+                       uint16_t reg, unsigned long timeoutMs);
+
+    // Error (4), Checksum error (2) or Unknown (3): the device refused a command.
+    static bool _isErrorResponse(uint8_t respType);
+
+    Stream*            _stream;
     VeDirectTextParser _text;
     VeDirectHexProtocol _hex;
 
@@ -230,6 +303,15 @@ private:
     bool     _matched;
     bool     _errored;
     VeDirectHexProtocol::Frame _respFrame;
+
+    // Non-blocking request state.
+    HexRequestStatus _reqStatus;
+    uint8_t          _reqExpectResp;
+    uint16_t         _reqReg;
+    uint32_t         _reqValue;
+    uint8_t          _reqFlags;
+    unsigned long    _reqStartMs;
+    unsigned long    _reqTimeoutMs;
 
     // Async callback + fallback queue.
     VeDirectAsyncCallback _asyncCb;

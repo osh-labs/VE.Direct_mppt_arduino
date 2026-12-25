@@ -6,6 +6,7 @@
 // Provides:
 //   - millis(): a monotonic counter that auto-advances 1 ms per call, so the
 //     library's blocking timeout loops terminate deterministically in tests.
+//   - Print / Stream: minimal versions of the Arduino base classes.
 //   - HardwareSerial: an injectable/inspectable UART mock. Tests push controller
 //     bytes with injectRx() and read back what the library transmitted via the
 //     txBuffer() accessor.
@@ -38,42 +39,62 @@ inline void mockAdvanceMillis(unsigned long ms) { g_mockMillis += ms; }
 
 inline void delay(unsigned long ms) { g_mockMillis += ms; }
 
+// --- Print / Stream ------------------------------------------------------
+
+class Print {
+public:
+    virtual ~Print() {}
+    virtual size_t write(uint8_t b) = 0;
+    virtual size_t write(const uint8_t* buf, size_t n) {
+        for (size_t i = 0; i < n; ++i) write(buf[i]);
+        return n;
+    }
+    virtual void flush() {}
+};
+
+class Stream : public Print {
+public:
+    virtual int available() = 0;
+    virtual int read() = 0;
+    virtual int peek() = 0;
+};
+
 // --- HardwareSerial mock -----------------------------------------------
 
-class HardwareSerial {
+class HardwareSerial : public Stream {
 public:
     HardwareSerial() : _lastBaud(0) {}
 
     // Arduino API used by the library.
-    void begin(unsigned long baud) { _lastBaud = baud; }
+    void begin(unsigned long baud) { _lastBaud = baud; ++_beginCount; }
     void end() {}
 
-    int available() { return (int)_rx.size(); }
+    int available() override { return (int)_rx.size(); }
 
-    int read() {
+    int read() override {
         if (_rx.empty()) return -1;
         uint8_t b = _rx.front();
         _rx.pop_front();
         return (int)b;
     }
 
-    int peek() {
+    int peek() override {
         if (_rx.empty()) return -1;
         return (int)_rx.front();
     }
 
-    size_t write(uint8_t b) {
+    size_t write(uint8_t b) override {
         _tx.push_back(b);
         if (_loopback) _rx.push_back(b);
         return 1;
     }
 
-    size_t write(const uint8_t* buf, size_t n) {
+    size_t write(const uint8_t* buf, size_t n) override {
         for (size_t i = 0; i < n; ++i) write(buf[i]);
         return n;
     }
 
-    void flush() {}
+    void flush() override { ++_flushCount; }
 
     // --- Test helpers ---
     void injectRx(const uint8_t* data, size_t n) {
@@ -100,12 +121,16 @@ public:
     void setLoopback(bool on) { _loopback = on; }
 
     unsigned long lastBaud() const { return _lastBaud; }
+    unsigned beginCount() const { return _beginCount; }
+    unsigned flushCount() const { return _flushCount; }
 
 private:
     std::deque<uint8_t> _rx;
     std::vector<uint8_t> _tx;
     unsigned long _lastBaud;
     bool _loopback = false;
+    unsigned _beginCount = 0;
+    unsigned _flushCount = 0;
 };
 
 #endif // VEDIRECT_MOCK_ARDUINO_H
