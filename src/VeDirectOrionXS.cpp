@@ -8,6 +8,44 @@
 
 static_assert((VeDirectOrionRegisters::NETWORK_MODE_EXTERNAL_CONTROL & VeDirectOrionRegisters::NETWORK_MODE_BMS_BIT) == 0, "BMS bit must never be set");
 
+namespace {
+
+struct PollEntry {
+    uint16_t reg;
+    uint8_t  mul;       // register unit to stored unit
+    bool     signed16;
+};
+
+// In the bit order of VeDirectOrionXS::PollItem.
+const PollEntry kPollTable[] = {
+    {VeDirectOrionRegisters::CHARGER_TEMPERATURE,    1, true},
+    {VeDirectOrionRegisters::DEVICE_MODE,            1, false},
+    {VeDirectOrionRegisters::DEVICE_OFF_REASON,      1, false},
+    {VeDirectOrionRegisters::DEVICE_STATE,           1, false},
+    {VeDirectOrionRegisters::ERROR_CODE,             1, false},
+    {VeDirectOrionRegisters::INPUT_VOLTAGE,         10, false},
+    {VeDirectOrionRegisters::INPUT_CURRENT,        100, false},
+    {VeDirectOrionRegisters::INPUT_POWER,           10, false},
+    {VeDirectOrionRegisters::OUTPUT_VOLTAGE,        10, false},
+    {VeDirectOrionRegisters::OUTPUT_CURRENT,       100, false},
+    {VeDirectOrionRegisters::OUTPUT_POWER,          10, false},
+    {VeDirectOrionRegisters::BATTERY_MAX_CURRENT,  100, false},
+    {VeDirectOrionRegisters::NETWORK_MODE,           1, false},
+    {VeDirectOrionRegisters::CHARGE_CURRENT_LIMIT, 100, false},
+};
+
+// Number of the lowest set bit; mask must not be 0.
+uint8_t lowestBit(uint16_t mask) {
+    uint8_t i = 0;
+    while (!(mask & 1)) {
+        mask = (uint16_t)(mask >> 1);
+        ++i;
+    }
+    return i;
+}
+
+}  // namespace
+
 VeDirectOrionXS::VeDirectOrionXS()
     : _requireMatch(true),
       _productSeen(false),
@@ -28,7 +66,21 @@ VeDirectOrionXS::VeDirectOrionXS()
       _clearMs(0),
       _refreshMs(kDefaultRefreshMs),
       _waitFromMs(0),
-      _waitMs(0) {}
+      _waitMs(0),
+      _polled(),  // all VE_STATE_NEVER
+      _pollItems(POLL_NONE),
+      _pollLeft(0),
+      _pollIndex(0),
+      _haveCycle(false),
+      _havePollEnd(false),
+      _pollMs(kDefaultPollMs),
+      _cycleMs(0),
+      _pollEndMs(0),
+      _pollFailures(0) {
+    static_assert(sizeof(kPollTable) / sizeof(kPollTable[0]) == kPollCount &&
+                      POLL_ALL == (1UL << kPollCount) - 1,
+                  "one table entry per PollItem");
+}
 
 // ---------------------------------------------------------------------------
 // Lifecycle
@@ -70,6 +122,10 @@ void VeDirectOrionXS::_prepareAttach() {
         _limitState = LIMIT_PENDING;
     }
     _schedule(_attachMs, 0);
+
+    _pollLeft  = 0;
+    _haveCycle = false;
+    _link.onAsync(&VeDirectOrionXS::_asyncTrampoline, this);
 }
 
 // The field store survives begin() / attach(), so an old product id must not
@@ -221,9 +277,16 @@ void VeDirectOrionXS::_step() {
     if (_sendCommand()) return;
     if (_sendRelease(now)) return;
     if (_sendLimit(now)) return;
+    _sendPoll(now);
 }
 
 void VeDirectOrionXS::_finishRequest(unsigned long now) {
+    if (_inFlight == REQ_POLL) {
+        _inFlight = REQ_NONE;
+        _finishPoll(now);
+        return;
+    }
+
     const VeDirectArduino::HexRequestStatus status = _link.hexRequestStatus();
     // A Set reply echoes the value. Another value means a late reply to an
     // earlier write of the same register, which confirms nothing.
@@ -329,4 +392,101 @@ bool VeDirectOrionXS::_sendLimit(unsigned long now) {
     _haveSequence = true;
     _sequenceMs   = now;
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Polling
+// ---------------------------------------------------------------------------
+
+void VeDirectOrionXS::setPolling(uint16_t items, unsigned long intervalMs) {
+    if (intervalMs < kMinPollMs) {
+        intervalMs = kMinPollMs;
+    } else if (intervalMs > kMaxPollMs) {
+        intervalMs = kMaxPollMs;
+    }
+    _pollMs = intervalMs;
+
+    items &= POLL_ALL;
+    if (items != _pollItems) {
+        _pollItems = items;
+        _pollLeft  = 0;
+        _haveCycle = false;
+    }
+}
+
+VeReading VeDirectOrionXS::polled(PollItem item) const {
+    VeReading r = {0, VE_STATE_NEVER, VeDirectFields::kAgeNever};
+    const uint16_t mask = (uint16_t)item;
+    if ((mask & POLL_ALL) == 0 || (mask & (mask - 1)) != 0) {
+        return r;  // not exactly one item
+    }
+    const PollSlot& slot = _polled[lowestBit(mask)];
+    if (slot.state != VE_STATE_NEVER) {
+        r.value = slot.value;
+        r.state = slot.state;
+        r.ageMs = (uint32_t)millis() - slot.stampMs;
+    }
+    return r;
+}
+
+bool VeDirectOrionXS::_sendPoll(unsigned long now) {
+    // A Get might restart the charger's 60 s timeout and so delay the release.
+    if (_pollItems == POLL_NONE || _limitState == LIMIT_RELEASING) {
+        return false;
+    }
+    if (_havePollEnd && (now - _pollEndMs) < kPollGapMs) {
+        return false;
+    }
+    const bool newCycle = (_pollLeft == 0);
+    if (newCycle && _haveCycle && (now - _cycleMs) < _pollMs) {
+        return false;
+    }
+    const uint16_t left  = newCycle ? _pollItems : _pollLeft;
+    const uint8_t  index = lowestBit(left);
+    if (!_link.hexRequestGet(kPollTable[index].reg, kRequestTimeoutMs)) {
+        return false;
+    }
+    if (newCycle) {
+        _haveCycle = true;
+        _cycleMs   = now;
+    }
+    _pollLeft  = (uint16_t)(left & (left - 1));  // clear the lowest bit
+    _pollIndex = index;
+    _inFlight  = REQ_POLL;
+    return true;
+}
+
+void VeDirectOrionXS::_finishPoll(unsigned long now) {
+    _havePollEnd = true;
+    _pollEndMs   = now;
+
+    const VeDirectArduino::HexRequestStatus status = _link.hexRequestStatus();
+    if (status == VeDirectArduino::HEX_REQ_OK) {
+        _storePolled(_pollIndex, _link.hexRequestValue(), now);
+    } else if (status == VeDirectArduino::HEX_REQ_FLAGS) {
+        PollSlot& slot = _polled[_pollIndex];
+        slot.value   = 0;
+        slot.stampMs = (uint32_t)now;
+        slot.state   = VE_STATE_UNAVAILABLE;
+    } else {
+        ++_pollFailures;  // keep the earlier value; its age shows the gap
+    }
+}
+
+void VeDirectOrionXS::_storePolled(uint8_t index, uint32_t raw, unsigned long now) {
+    const PollEntry& entry = kPollTable[index];
+    PollSlot& slot = _polled[index];
+    slot.value   = entry.signed16 ? (int32_t)(int16_t)(uint16_t)raw
+                                  : (int32_t)(raw * entry.mul);
+    slot.stampMs = (uint32_t)now;
+    slot.state   = VE_STATE_VALID;
+}
+
+void VeDirectOrionXS::_asyncTrampoline(uint16_t reg, uint32_t value, void* ctx) {
+    for (uint8_t i = 0; i < kPollCount; ++i) {
+        if (kPollTable[i].reg == reg) {
+            static_cast<VeDirectOrionXS*>(ctx)->_storePolled(i, value, millis());
+            return;
+        }
+    }
 }

@@ -1,7 +1,8 @@
 // VeDirectOrionXS.h
 //
 // Victron Orion XS DC-DC charger over VE.Direct: Text telemetry, charger on/off
-// and a temporary charge-current limit that loop() keeps refreshed.
+// and a temporary charge-current limit that loop() keeps refreshed. Optional
+// HEX polling reads values that Text does not carry.
 //
 // The temporary limit can only reduce current below the stored limit (register
 // 0xEDF0). It ends 60 s after the last refresh, at a controller reset, or when
@@ -11,6 +12,14 @@
 //
 // Persistence of register 0x0200 (charger on/off) is not documented, so call
 // requestChargerEnabled() on a state change only, not from a control loop.
+//
+// Text is the primary telemetry source; polling is optional and off by default.
+// It is not documented whether Get requests restart the charger's 60 s limit
+// timeout, which is why polling stops while a limit is being released.
+// LIMIT_LOST means "not confirmed"; networkMode() and activeCurrentLimit_mA()
+// give the charger's own view when POLL_LIMIT_CHECK is enabled. Polled register
+// values are stored as read, with no "not available" sentinel handling, because
+// the Orion document defines none for these registers.
 //
 // None of this is validated on hardware. Register behaviour is taken from the
 // Orion XS HEX protocol document dated 16-06-2025.
@@ -44,6 +53,36 @@ public:
         kMinSequenceGapMs     = 1000UL,
         kRequestTimeoutMs     = 500UL,
         kMaxLimit_mA          = 50000UL
+    };
+
+    // Registers that setPolling() can read, as a bit mask.
+    enum PollItem : uint16_t {
+        POLL_NONE                = 0x0000,
+        POLL_CHARGER_TEMPERATURE = 0x0001,  // 0.01 deg C, signed
+        POLL_DEVICE_MODE         = 0x0002,
+        POLL_OFF_REASON          = 0x0004,  // VeDirectOffReason bits
+        POLL_DEVICE_STATE        = 0x0008,  // VeDirectArduino::ChargeState
+        POLL_ERROR_CODE          = 0x0010,
+        POLL_INPUT_VOLTAGE       = 0x0020,  // mV
+        POLL_INPUT_CURRENT       = 0x0040,  // mA
+        POLL_INPUT_POWER         = 0x0080,  // mW
+        POLL_OUTPUT_VOLTAGE      = 0x0100,  // mV
+        POLL_OUTPUT_CURRENT      = 0x0200,  // mA
+        POLL_OUTPUT_POWER        = 0x0400,  // mW
+        POLL_STORED_LIMIT        = 0x0800,  // mA
+        POLL_NETWORK_MODE        = 0x1000,
+        POLL_ACTIVE_LIMIT        = 0x2000,  // mA
+        POLL_STATUS      = 0x0007,   // temperature, device mode, off reason
+        POLL_TELEMETRY   = 0x07F8,   // state, error, input and output V, I, P
+        POLL_LIMIT_CHECK = 0x3800,   // stored limit, network mode, active limit
+        POLL_ALL         = 0x3FFF
+    };
+
+    enum : unsigned long {
+        kDefaultPollMs = 5000UL,
+        kMinPollMs     = 1000UL,
+        kMaxPollMs     = 60000UL,
+        kPollGapMs     = 200UL   // from the end of one poll request to the next
     };
 
     VeDirectOrionXS();
@@ -141,9 +180,44 @@ public:
     // Clamped to [kMinRefreshMs, kMaxRefreshMs]; used from the next refresh on.
     void setLimitRefreshInterval(unsigned long ms);
 
+    // -------------------------------------------------------------------------
+    // Periodic HEX reads (optional)
+    // -------------------------------------------------------------------------
+
+    // Read each register in `items` (PollItem bits) once per interval, clamped
+    // to [kMinPollMs, kMaxPollMs]. Only Get requests are sent, only while
+    // writesAllowed(), and after any charger command or limit write. A cycle
+    // that takes longer than the interval delays the next one. New items start
+    // a new cycle; repeating the current settings has no effect. POLL_NONE
+    // stops; the stored values stay and age.
+    void     setPolling(uint16_t items, unsigned long intervalMs = kDefaultPollMs);
+    uint16_t pollingItems() const { return _pollItems; }
+
+    // Latest value of exactly one item, in the unit given at PollItem. Also
+    // filled by async frames from the charger, even while polling is off.
+    // Unavailable if the charger answered with an error flag.
+    VeReading polled(PollItem item) const;
+
+    uint32_t pollFailureCount() const { return _pollFailures; }  // refused or timed out
+
+    VeReading chargerTemperature_centiC() const { return polled(POLL_CHARGER_TEMPERATURE); }
+    VeReading polledDeviceMode() const { return polled(POLL_DEVICE_MODE); }
+    VeReading polledOffReason() const { return polled(POLL_OFF_REASON); }
+    VeReading storedCurrentLimit_mA() const { return polled(POLL_STORED_LIMIT); }
+    VeReading activeCurrentLimit_mA() const { return polled(POLL_ACTIVE_LIMIT); }
+    VeReading networkMode() const { return polled(POLL_NETWORK_MODE); }
+
 private:
     // Owner of the HEX request in flight.
-    enum Request : uint8_t { REQ_NONE, REQ_COMMAND, REQ_RELEASE, REQ_NETWORK_MODE, REQ_LIMIT };
+    enum Request : uint8_t { REQ_NONE, REQ_COMMAND, REQ_RELEASE, REQ_NETWORK_MODE, REQ_LIMIT,
+                             REQ_POLL };
+
+    enum : uint8_t { kPollCount = 14 };
+    struct PollSlot {
+        int32_t            value;
+        uint32_t           stampMs;
+        VeDirectFieldState state;
+    };
 
     void _prepareAttach();
     void _checkProductSeen();
@@ -154,6 +228,11 @@ private:
     bool _sendCommand();
     bool _sendRelease(unsigned long now);
     bool _sendLimit(unsigned long now);
+    bool _sendPoll(unsigned long now);
+
+    void _finishPoll(unsigned long now);
+    void _storePolled(uint8_t index, uint32_t raw, unsigned long now);
+    static void _asyncTrampoline(uint16_t reg, uint32_t value, void* ctx);
 
     bool _limitRequested() const;
     void _schedule(unsigned long fromMs, unsigned long waitMs);
@@ -185,6 +264,18 @@ private:
     // Next limit sequence, or next release write while releasing.
     unsigned long _waitFromMs;
     unsigned long _waitMs;
+
+    // Polling. A slot's index is the bit number of its PollItem.
+    PollSlot      _polled[kPollCount];
+    uint16_t      _pollItems;
+    uint16_t      _pollLeft;       // items still to request in this cycle
+    uint8_t       _pollIndex;      // slot of the poll request in flight
+    bool          _haveCycle;
+    bool          _havePollEnd;
+    unsigned long _pollMs;
+    unsigned long _cycleMs;        // start of the latest cycle
+    unsigned long _pollEndMs;      // end of the latest poll request
+    uint32_t      _pollFailures;
 };
 
 #endif // VEDIRECT_ORION_XS_H
