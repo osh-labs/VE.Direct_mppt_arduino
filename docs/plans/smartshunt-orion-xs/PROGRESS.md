@@ -19,7 +19,7 @@ Wait for S8, S9 and the S7 R2 review; then merge, review (R1), and run final int
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S4 | 15c12ec | 15c12ec | pass | Contract: test_link; R2 pass |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S5 | c929570 | c929570 | pass | R1 pass. Diff 519 lines (263 tests): 400-line trigger noted, tier kept at R1 as planned |
 | S6 | Orion XS device class | 3 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 pass |
-| S7 | Orion XS HEX polling | 4 | opus | R2 | merged | claude/hopeful-cannon-7uvmg8--S7 | 107c60c | 107c60c | pass | test_orion_xs must pass unmodified; R2 running |
+| S7 | Orion XS HEX polling | 4 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S7 | 107c60c | 107c60c | pass | test_orion_xs must pass unmodified; R2 pass |
 | S8 | Examples and bench projects | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S8 | | | | |
 | S9 | Documentation and metadata | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S9 | | | | |
 
@@ -49,6 +49,8 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 7. From S6 R2 (nits): a PID parsed in the same millisecond as attach is ignored until the next block; no test for the write gate closing while the limit is ACTIVE; `msSinceLimitConfirmed()` keeps the earlier confirmation after attach or a value change
 
 8. From S7: the async callback does not pass frame flags, so an async frame with nonzero flags is stored as VALID. Fix needs `src/VeDirectArduino.*`
+
+9. From S7 R2 (nits): async values are stored without the product check; a late HEX error from a poll Get can be charged to the next Set (charger command reports CMD_FAILED although applied)
 
 ## Blocked
 
