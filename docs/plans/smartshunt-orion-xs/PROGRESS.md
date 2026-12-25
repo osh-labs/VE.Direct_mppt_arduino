@@ -21,7 +21,7 @@ Wait for S8, S9 and the S7 R2 review; then merge, review (R1), and run final int
 | S6 | Orion XS device class | 3 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 pass |
 | S7 | Orion XS HEX polling | 4 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S7 | 107c60c | 107c60c | pass | test_orion_xs must pass unmodified; R2 pass |
 | S8 | Examples and bench projects | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S8 | | | | |
-| S9 | Documentation and metadata | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S9 | | | | |
+| S9 | Documentation and metadata | 5 | sonnet | R1 | merged | claude/hopeful-cannon-7uvmg8--S9 | ca40ce8 | ca40ce8 | | R1 running. No test targets; acceptance greps pass on slice branch |
 
 Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank.
 
