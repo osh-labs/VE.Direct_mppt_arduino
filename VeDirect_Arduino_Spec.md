@@ -54,9 +54,9 @@ Hosted separately from UnitedOSM. Suggested name: `VeDirect_Arduino`. Published 
 
 | Controller | Firmware tested | Notes |
 |---|---|---|
-| Victron BlueSolar MPPT 75/15 | `175` (PID `0xA075`), with a port; see below | Primary target for UnitedOSM |
+| Victron BlueSolar MPPT 75/15 | TBD at bench test | Primary target for UnitedOSM |
 
-**75/15, FW 175, bench results.** These come from a port of this library's Text parser and HEX codec, not from the library itself, so they do not test its Arduino wrapper (§8.4 has not been run):
+**SmartSolar MPPT 75/15, FW 175, bench results.** The unit is a SmartSolar, not the BlueSolar in the table: its label reads "SmartSolar charge controller MPPT 75 | 15", and Victron's VE.Direct protocol document (3.33) lists its PID, `0xA075`, as "SmartSolar MPPT 75/15 rev2". The results come from a port of this library's Text parser and HEX codec, not from the library itself, so they do not test the library's Arduino wrapper (§8.4 has not been run):
 
 - **Identity:** PID `0xA075`, FW `175`. HEX Ping and AppVersion answered `0x4175`, and ProductId answered `0xA075`. Each answered in 8–13 ms.
 - **Text:** one frame every 1000 ms, 19 fields, every frame passing its checksum.
