@@ -1,13 +1,13 @@
 # PROGRESS: SmartShunt and Orion XS support
 
 Plan: docs/plans/smartshunt-orion-xs/PLAN.md
-Integration branch: claude/eager-euler-tk8e57   Base: main (344f499)
+Integration branch: claude/eager-euler-tk8e57   Base: main (0d0093d)
 Updated: 2026-12-25 by planner (skeleton; the orchestrator owns this file from the first dispatch)
 Current wave: 0 of 5   Max parallel: 3
 
 ## Next step
 
-Wait for the user's approval of PLAN.md section 2. Then dispatch S1, S2, S3 (wave 1).
+Dispatch S1, S2, S3 (wave 1).
 
 ## Slices
 
@@ -54,5 +54,7 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 
 - 2026-12-25 No PR, tag, release, or version bump until the user asks (user)
 - 2026-12-25 Orion XS HEX polling added to scope as S7; SmartShunt stays transmit-free (user; plan revision 2)
+- 2026-12-25 Design approved, decisions D1 to D14 (user)
+- 2026-12-25 Branch rebased on main 0d0093d at the user's request. D2 amended to keep the malformed-value rule from PR #10: `---` is unavailable, other malformed decimal values reject the block (planner; plan revision 3)
 - 2026-12-25 R2 reviews run on Opus; no R2-fable requested (planner)
-- 2026-12-25 Baseline before the plan: `pio test -e native -f test_text_parser` 12 of 12 pass at 344f499; `pio ci` for m5stack-stamps3 builds BasicTelemetry (planner)
+- 2026-12-25 Baseline: `pio test -e native -f test_text_parser` 20 of 20 pass at 0d0093d; `pio ci` for m5stack-stamps3 built BasicTelemetry at 344f499 (planner)

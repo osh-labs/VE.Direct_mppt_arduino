@@ -1,14 +1,16 @@
 # PLAN: SmartShunt and Orion XS support
 
 Plan path: `docs/plans/smartshunt-orion-xs/PLAN.md`
-Integration branch: `claude/eager-euler-tk8e57`. Base: `main` at `344f499`.
-Date: 2026-12-25. Revision 2 (adds Orion XS HEX polling, slice S7). Author: planner. Status: design awaiting user approval. No code is written until the user approves section 2.
+Integration branch: `claude/eager-euler-tk8e57`. Base: `main` at `0d0093d` (rebased 2026-12-25).
+Date: 2026-12-25. Revision 3. Author: planner. Status: design approved by the user on 2026-12-25 (D1 to D14). Ready for the orchestrator.
+
+Revision history: 1 initial plan. 2 adds Orion XS HEX polling (S7). 3 rebases on `main` `0d0093d` and aligns S1 with the malformed-value rule merged there (see D2).
 
 ## 1. Bottom line
 
 The library gains a per-field data store with validity and age, a multi-block Text parser, a non-blocking HEX request path, and two device classes: `VeDirectSmartShunt` (Text only, no writes) and `VeDirectOrionXS` (telemetry, on/off, temporary current limit, optional HEX polling). The existing `VeDirectArduino` API, examples, and tests stay valid. The work is 9 slices in 5 waves.
 
-Nothing in this plan is hardware-validated. All test frames are synthetic. The user runs `docs/BENCH_CHECKLIST.md` when the devices arrive.
+Nothing in this plan is hardware-validated for the SmartShunt or the Orion XS. All test frames are synthetic. The user runs `docs/BENCH_CHECKLIST.md` when the devices arrive.
 
 ### Sources read
 
@@ -23,10 +25,10 @@ Nothing in this plan is hardware-validated. All test frames are synthetic. The u
 
 ### Findings against the task prompt
 
-| Gap | Finding in source at `344f499` and in the documents |
+| Gap | Finding in source at `0d0093d` and in the documents |
 |---|---|
 | 1 Multi-block data lost | Confirmed. `VeDirectTextParser.cpp` copies a fresh `_scratch` over `_data` on every valid block. |
-| 2 `---` parses as 0 | Confirmed. `parseInt()` is a bare `strtol`. |
+| 2 `---` parses as 0 | Changed on `main` by PR #10 (`c823c7f`): a malformed numeric value now rejects the whole block. `---` therefore no longer reads as 0, but one `SOC ---` discards the voltage and current in the same block. No field has a validity state or an age. |
 | 3, 4 Missing fields | Confirmed. Only 12 MPPT labels are mapped. |
 | 5 Units | Confirmed against Text 3.34 Table I. SOC and DM are in per mille. |
 | 6 Firmware version | Confirmed. The Orion answers App Version with `Unknown`; the library waits for `Done`, so it blocks for two timeouts and fails. |
@@ -60,7 +62,7 @@ Differences between the documents and the prompt:
 | ID | Decision | Reason |
 |---|---|---|
 | D1 | Device classes wrap a private `VeDirectArduino`. They do not inherit from it | The SmartShunt class can then expose no HEX method at all |
-| D2 | Every field has a state: never, valid, unavailable. `---` and malformed text give unavailable with value 0. Accessors return `VeReading {value, state, ageMs}` | An application cannot read 0 % SOC without also seeing `valid() == false` |
+| D2 | Every field has a state: never, valid, unavailable. `---` gives unavailable with value 0, and the rest of the block is kept. Any other malformed decimal value rejects the whole block, as `main` does since PR #10. Accessors return `VeReading {value, state, ageMs}` | An application cannot read 0 % SOC without also seeing `valid() == false`. Amended in revision 3: the approved text made all malformed text "unavailable"; the tests merged on `main` require block rejection, and rule C4 keeps them |
 | D3 | A valid block updates only the fields it carries. Behavior change for `data()`: a field that stops arriving keeps its last value | Required for multi-block devices. Per-field age shows staleness |
 | D4 | The store keeps wire units. Device accessors convert and name the unit (`_mV`, `_mA`, `_W`, `_Wh`, `_permille`) | One place per conversion |
 | D5 | Non-blocking HEX: one request in flight, resolved by `loop()`, no `flush()`, no automatic retry. Blocking calls stay and return false while a request is pending | Trailer firmware needs a non-blocking path; MPPT users keep the old one |
@@ -92,6 +94,8 @@ The temporary limit can only lower current below the stored limit (0xEDF0). It i
 - C8. File header style: copy the comment header style of `src/VeDirectData.h` (purpose, then `Part of the VeDirect_Arduino library. MIT licensed.`).
 - C9. If `pio` is not found, run `pip install platformio`.
 - C10. Follow the testing policy in `CLAUDE.md`. Commands end with `2>&1 | tail -n 40`.
+- C11. The first `pio ci` run for a platform downloads its toolchain (several GB for `espressif32`; allow 10 minutes). This is not a test failure. Do not delete `~/.platformio`.
+- C12. Work from the integration branch at its current head. `main` at `0d0093d` already contains the HEX-resume fix and the malformed-value rule (`_badValue`); do not revert either.
 
 ### Source-to-test mapping for this plan
 
@@ -157,6 +161,12 @@ enum VeDirectFieldState : uint8_t {
 
 enum VeDirectFieldKind : uint8_t { VE_KIND_DEC, VE_KIND_HEX, VE_KIND_ONOFF, VE_KIND_FW };
 
+enum VeDirectParseResult : uint8_t {
+    VE_PARSE_VALUE,        // well-formed; *out holds the value
+    VE_PARSE_UNAVAILABLE,  // "---", or unreadable text for a HEX, ONOFF or FW label
+    VE_PARSE_MALFORMED     // DEC label only: not a number. The parser rejects the block
+};
+
 struct VeReading {
     int32_t            value;   // 0 unless state == VE_STATE_VALID
     VeDirectFieldState state;
@@ -181,7 +191,8 @@ public:
 
     static bool lookup(const char* label, VeDirectFieldId* id, VeDirectFieldKind* kind);
     static const char* label(VeDirectFieldId id);            // canonical label
-    static VeDirectFieldState parseValue(VeDirectFieldKind kind, const char* text, int32_t* out);
+    static int32_t scaleGuard(VeDirectFieldId id);           // largest multiplier an accessor applies
+    static VeDirectParseResult parseValue(VeDirectFieldKind kind, const char* text, int32_t* out);
 };
 ```
 
@@ -204,13 +215,17 @@ Label table (exact, case-sensitive match; the store keeps the wire unit):
 | `AR` | DEC | bit mask | `HSDS` (alias `Hsds`) | DEC | day number |
 | `DC_IN_V` | DEC | 0.01 V | `DC_IN_I` | DEC | 0.1 A |
 
-`parseValue` rules. Anything else returns `VE_STATE_UNAVAILABLE` and leaves `*out` at 0:
+`parseValue` rules. `*out` is 0 unless the result is `VE_PARSE_VALUE`:
 
-- DEC: optional `-`, then 1 to 10 digits, nothing else, result inside `int32_t`.
-- HEX: optional `0x` or `0X`, then 1 to 8 hex digits. Stored as the bit pattern.
-- ONOFF: `ON` gives 1, `OFF` gives 0, case-insensitive.
-- FW: optional one letter `A`..`Z` (release-candidate mark, dropped), then 1 to 5 digits, decimal. `0413` gives 413. `C208` gives 208.
-- `---` is unavailable for every kind.
+- `---` gives `VE_PARSE_UNAVAILABLE` for every kind.
+- DEC: optional `-`, then one or more digits, nothing else, value inside `int32_t`. This is the rule `main` applies in `parseInt()` (no `+`, no spaces, no trailing characters). Any other text gives `VE_PARSE_MALFORMED`.
+- HEX: optional `0x` or `0X`, then 1 to 8 hex digits, stored as the bit pattern. Any other text gives `VE_PARSE_UNAVAILABLE`.
+- ONOFF: `ON` gives 1, `OFF` gives 0, case-insensitive. Any other text gives `VE_PARSE_UNAVAILABLE`.
+- FW: optional one letter `A`..`Z` (release-candidate mark, dropped), then 1 to 5 digits, decimal. `0413` gives 413. `C208` gives 208. Any other text gives `VE_PARSE_UNAVAILABLE`.
+
+Only DEC labels can reject a block. Identity and state labels (HEX, ONOFF, FW kinds) vary by product, and an unknown format there must not discard the measurements in the same block.
+
+`scaleGuard(id)` returns 10 for `H17`, `H18`, `H19`, `H20`, `H22`, and `DC_IN_V`; 100 for `DC_IN_I`; 1 for every other id. A DEC value `v` with `v > INT32_MAX / guard` or `v < INT32_MIN / guard` is malformed. This keeps the `H20`/`H22` overflow rule that `main` has in `parseYield()` and makes `scaled()` safe for the documented multipliers.
 
 Interfaces exposed (`src/VeDirectTextParser.h`, additions only):
 
@@ -225,12 +240,12 @@ uint32_t invalidBlockCount() const;       // bad checksum or overflow
 Parser behavior:
 
 1. For each record, call `VeDirectFields::lookup`. Unknown labels (`SER#`, `BMV`, others) are ignored but still counted in the checksum.
-2. Known labels go to a block buffer of 32 entries `{id, value, state}`. A repeated id in one block overwrites its entry. A 33rd distinct id sets the overflow flag.
-3. Valid block (checksum 0, no overflow): call `set()` for each entry with `nowMs`. Then update the legacy `VeDirectData` from entries whose state is VALID only: `V`, `I`, `VPV`, `PPV`, `IL`, `LOAD`, `CS`, `MPPT`, `ERR`, `H20` (x10 to Wh), `H22` (x10), `HSDS`. Set `frameValid = true`. Legacy members not in the block keep their value.
+2. Known labels are parsed with `parseValue`. `VE_PARSE_VALUE` (after the `scaleGuard` check) and `VE_PARSE_UNAVAILABLE` go to a block buffer of 32 entries `{id, value, state}`. A repeated id in one block overwrites its entry. A 33rd distinct id sets the overflow flag. `VE_PARSE_MALFORMED`, or a failed guard check, sets the existing `_badValue` flag and stores nothing.
+3. Valid block (checksum 0, no overflow, no bad value): call `set()` for each entry with `nowMs`. Then update the legacy `VeDirectData` from entries whose state is VALID only: `V`, `I`, `VPV`, `PPV`, `IL`, `LOAD`, `CS`, `MPPT`, `ERR`, `H20` (x10 to Wh), `H22` (x10), `HSDS`. Set `frameValid = true`. Legacy members not in the block keep their value.
 4. Invalid block: the store, the legacy struct, and all stamps are unchanged. `lastFrameValid()` is false.
 5. `reset()` drops the block in progress and keeps the store, the legacy struct, and the counters.
 6. HEX handling (`:` detection, sink, resume) is unchanged.
-7. Remove the `_scratch` member. Update the `VeDirectData.h` comments to describe the merged behavior.
+7. Remove the `_scratch` member and the private `parseInt()`, `parseYield()`, and `commitField()` helpers; the table path replaces them. Keep `_badValue` and its reset points. Update the `VeDirectData.h` comments to describe the merged behavior.
 
 Synthetic reference frames for tests (build checksums with the existing `makeFrame` helper):
 
@@ -240,13 +255,13 @@ Synthetic reference frames for tests (build checksums with the existing `makeFra
 
 Required new tests:
 
-- `test_fields`: lookup of every label and of an unknown label; `Hsds` alias; `parseValue` per kind with `---`, `-1`, `abc`, `12a`, empty text, `0x00000081`, `On`, `off`, 11-digit overflow; `set`/`state`/`raw`; age with a 32-bit wrap; never-seen reading; `scaled`; out-of-range id.
-- `test_text_parser`: block A then block B leaves both sets valid; block A again does not disturb block B values or stamps; `---` for SOC, CE, TTG, T gives unavailable with value 0, and a later number restores valid; negative `I`, `P`, `CE`, `T`, `MON`; `TTG -1` is valid with raw -1; a corrupted block B changes no value, state, or stamp; stamps differ per block when `nowMs` differs; the Orion block parses with `CS 11` and `OR 0x00000081`; a HEX frame inside block A still commits block A; `Alarm On` parses; unknown label ignored; 33 distinct known labels reject the block; legacy `yieldTodayWh` survives a later block without `H20`; a HEX frame with no terminating newline costs at most the current block and the next block parses; counters count.
+- `test_fields`: lookup of every label and of an unknown label; `Hsds` alias; `parseValue` per kind: `---` is unavailable for all four kinds; DEC `-1`, `2147483647`, `-2147483648` are values; DEC `abc`, `12a`, `--`, `+12`, ` 12`, empty text, and `2147483648` are malformed; HEX `0x00000081` and `0112FF` are values and `0xZZ` is unavailable; ONOFF `On` and `off` are values and `maybe` is unavailable; FW `0413` and `C208` are values and `4.13` is unavailable; `scaleGuard` for `H17`, `DC_IN_I`, and `V`; `set`/`state`/`raw`; age with a 32-bit wrap; never-seen reading; `scaled`; out-of-range id.
+- `test_text_parser`: block A then block B leaves both sets valid; block A again does not disturb block B values or stamps; `---` for SOC, CE, TTG, T gives unavailable with value 0 while `V` and `I` in the same block commit, and a later number restores valid; `SOC --` and `SOC 97x` reject the block and change nothing; `H17 214748365` and `DC_IN_I 21474837` reject the block; `PID 0xZZ` gives an unavailable PID in a valid block; negative `I`, `P`, `CE`, `T`, `MON`; `TTG -1` is valid with raw -1; a corrupted block B changes no value, state, or stamp; stamps differ per block when `nowMs` differs; the Orion block parses with `CS 11` and `OR 0x00000081`; a HEX frame inside block A still commits block A; `Alarm On` parses; unknown label ignored; 33 distinct known labels reject the block; legacy `yieldTodayWh` survives a later block without `H20`; a HEX frame with no terminating newline costs at most the current block and the next block parses; counters count.
 
 Acceptance:
 
 - `pio test -e native -f test_fields 2>&1 | tail -n 40` reports 0 failures.
-- `pio test -e native -f test_text_parser 2>&1 | tail -n 40` reports 0 failures, and all 12 existing cases still run.
+- `pio test -e native -f test_text_parser 2>&1 | tail -n 40` reports 0 failures, and all 20 existing cases still run unmodified.
 - `grep -n "Arduino.h" src/VeDirectFields.h src/VeDirectFields.cpp src/VeDirectTextParser.h src/VeDirectTextParser.cpp` prints nothing.
 - `grep -nE "malloc|std::|<vector>|<string>|<map>" src/VeDirectFields.h src/VeDirectFields.cpp src/VeDirectTextParser.h src/VeDirectTextParser.cpp` prints nothing.
 
@@ -871,7 +886,7 @@ README requirements (keep the existing structure and the MPPT content; add or up
 1. Intro and status: three device families. MPPT status unchanged. SmartShunt and Orion XS marked "implemented from Victron documents; tested with synthetic frames only; not hardware-validated".
 2. Supported hardware table: add SmartShunt 500 A, 1000 A, 2000 A (PID 0xA389, 0xA38A, 0xA38B) and Orion XS 12/12-50A (0xA3F0); Orion XS 1400 (0xA3F1) as accepted but untested.
 3. Quick start for each device class, including a `valid()`/`fresh()` check before SOC is used.
-4. Field validity and age: the three states, `---`, time-to-go -1, the rule "never treat an invalid reading as 0", and `fresh(maxAgeMs)`.
+4. Field validity and age: the three states; `---` makes one field unavailable and keeps the block; any other malformed numeric value rejects the whole block (count in `invalidBlockCount()`); time-to-go -1; the rule "never treat an invalid reading as 0"; and `fresh(maxAgeMs)`.
 5. Multi-block behavior: blocks are merged; behavior change for `data()` (a field that stops arriving keeps its last value; use `field(id)` for age).
 6. Units table: label, wire unit, accessor, accessor unit, for every SmartShunt and Orion accessor. Include SOC in per mille (1000 = 100.0 %), `DC_IN_V` 0.01 V, `DC_IN_I` 0.1 A, `H17`/`H18` 0.01 kWh to Wh, and HEX SOC register 0x0FFF in 0.01 % (BMV document; not confirmed on a SmartShunt).
 7. HEX: the non-blocking request API with a short example; the blocking calls and their worst-case wait (two timeouts); Text behavior per device: Orion XS always sends Text; BMV-class devices and MPPT firmware below 1.53 pause Text while HEX queries arrive, which is why the SmartShunt class sends nothing.
@@ -885,7 +900,7 @@ README requirements (keep the existing structure and the MPPT content; add or up
 
 `docs/BENCH_CHECKLIST.md`: a table per section with columns Step, Action, Expected, Observed, Pass/Fail. Start with a results header (date, device firmware, library commit) and the note "Redact serial numbers before committing results". Required steps:
 
-- SmartShunt: blocks arrive within 3 s; record which labels arrive in which block; unsynchronised shunt gives invalid SOC, CE, TTG; after synchronisation SOC, current sign, power, and consumed Ah match VictronConnect; time-to-go is infinite when not discharging; `T`, `VS`, `VM`, `DM` follow the aux setting; `H1`..`H18` match VictronConnect history; PID and FW; one-hour run with `invalidBlockCount()` and largest field age recorded.
+- SmartShunt: blocks arrive within 3 s; record which labels arrive in which block; unsynchronised shunt gives invalid SOC, CE, TTG; after synchronisation SOC, current sign, power, and consumed Ah match VictronConnect; time-to-go is infinite when not discharging; `T`, `VS`, `VM`, `DM` follow the aux setting; `H1`..`H18` match VictronConnect history; PID and FW; one-hour run with `invalidBlockCount()` and largest field age recorded; if `invalidBlockCount()` is not 0, capture one rejected block and name the label that caused it.
 - Orion XS, read: Text labels present, including whether `MODE` is sent; PID 0xA3F0; `FWE` equals register 0x0102; raw reply to the App Version command (`:352`) recorded; raw reply to a bad-checksum frame recorded (nibble 2 expected); Text block count during 5 minutes of one HEX request per second.
 - Orion XS, on/off: off gives `CS 0` and `OR` bit 0x4; on resumes; power-cycle while off and record whether it stays off; Get of 0x0202 recorded (unknown-id flag expected).
 - Orion XS, limit: stored limit read equals VictronConnect; 10 A temporary limit holds measured output at or under 10 A and `CS` stays bulk or absorption; a temporary limit above the stored limit does not raise current; stop the refresh and time the return to the stored limit (about 60 s expected); 30-minute run at the default refresh with the state ACTIVE throughout; after release, 0x200E reads 0, 0xEDE8 reads 0, 0xEDF0 is unchanged, and error 67 is absent.
@@ -897,7 +912,7 @@ Other files:
 - `keywords.txt`: add the new class names (KEYWORD1), public method names (KEYWORD2), and enum constants (LITERAL1). Tab-separated, as the existing lines.
 - `library.properties`: update `sentence` and `paragraph` to name MPPT, SmartShunt, and Orion XS without a validation claim for the new devices; set `includes=VeDirectArduino.h,VeDirectSmartShunt.h,VeDirectOrionXS.h`. Do not change `version`.
 - `CLAUDE.md`: in "Project commands", add `m5stack-stamps3` to the compile-check board list and replace the source-to-test mapping line with the mapping table from section 3 of this plan, written as one line.
-- `VeDirect_Arduino_Spec.md`: add one note under the title: the spec describes the v0.1 MPPT design; multi-device behavior is documented in `README.md`. No other change.
+- `VeDirect_Arduino_Spec.md`: add one note under the title: the spec describes the v0.1 MPPT design; multi-device behavior is documented in `README.md`. In section 3.2, after the sentence that says any other value invalidates the frame, add: the value `---` is the exception; it marks that one field unavailable and the frame is kept. No other change.
 
 Acceptance:
 
@@ -955,7 +970,7 @@ Final integration, in order:
 
 ## 7. Open items for the user
 
-1. Approve or change decisions D1 to D14.
+1. Decisions D1 to D14 were approved on 2026-12-25. D2 was amended afterwards (revision 3) to follow the malformed-value rule on `main`. Tell the orchestrator if the earlier wording is wanted instead; it would need changes to tests merged on `main`.
 2. D6: off value 4. The Orion document allows 0 or 4. Say if 0 is preferred.
 3. D9: the write gate needs the Orion to send `PID` in Text. The documents say it does. If the bench shows otherwise, `requireProductMatch(false)` is the workaround.
 4. Orion XS HEX polling is now in the plan (S7). Still not in this plan: SmartShunt HEX reads (they can pause its Text output) and string registers (serial number, model name). Ask if either is wanted.
