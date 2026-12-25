@@ -439,7 +439,7 @@ orion.clearTemporaryCurrentLimit();
 - Bit 3 of `0x200E` is never set: it stores "BMS present" (`0xEDE8`) in flash.
 - The product-ID gate applies. Without it a requested limit is not sent.
 - A write is confirmed only if the reply carries the value that was written. A
-  charger that clamps the value, or does not echo it, is not confirmed: the state
+  charger that clamps the value, or does not echo it, is not confirmed: a new limit
   stays `LIMIT_PENDING` (retried every 2 s). This is not checked on hardware.
 
 | `limitState()` | Meaning |
