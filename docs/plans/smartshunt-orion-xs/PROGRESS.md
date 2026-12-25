@@ -13,7 +13,7 @@ Wait for S4 and the S1 R2 review; then merge and review S4, run wave contract te
 
 | ID | Title | Wave | Model | Review | Status | Slice branch | Merge SHA | Tested SHA | Tests | Notes |
 |----|-------|------|-------|--------|--------|--------------|-----------|------------|-------|-------|
-| S1 | Field store and multi-block Text parser | 1 | opus | R2 | merged | claude/hopeful-cannon-7uvmg8--S1 | f391b93 | f391b93 | pass | Contract: test_fields, test_text_parser; R2 running |
+| S1 | Field store and multi-block Text parser | 1 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S1 | f391b93 | f391b93 | pass | Contract: test_fields, test_text_parser; R2 pass |
 | S2 | Test mock, HEX response code, device register constants | 1 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S2 | 5820507 | 5820507 | pass | Contract: test_hex_protocol; R1 pass |
 | S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | merged | claude/hopeful-cannon-7uvmg8--S3 | 3993bfa | | | R0; no test dir; acceptance 2 of 2 on slice branch; GitHub Actions run not yet read |
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | dispatched | claude/hopeful-cannon-7uvmg8--S4 | | | | Contract: test_link |
@@ -37,6 +37,7 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 ## Deferred
 
 1. From S1 (by reading, untested): an unterminated HEX frame starting in the last record before `Checksum` hides that block's end, so the next block is lost too. HEX handling is unchanged by S1
+2. For S9 (R2 nit): a `LOAD` value other than ON/OFF now keeps the previous `loadOn` instead of false; mention with the merged `data()` behavior change
 
 ## Blocked
 
