@@ -7,7 +7,7 @@ Current wave: 5 of 5   Max parallel: 3
 
 ## Next step
 
-Integrator mode final: full suite; then compile checks and CI result.
+Plan complete. User: review open Deferred items, run docs/BENCH_CHECKLIST.md on hardware, and say if a PR is wanted.
 
 ## Slices
 
@@ -29,9 +29,9 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 
 - [x] All slices merged
 - [x] Deferred items applied (item 10; items 1 to 9 and 11 deliberately left open)
-- [ ] Full suite run: SHA ______ result ______
-- [ ] Compile checks (PLAN.md section 5, step 3): SHA ______ result ______
-- [ ] CI result read for the pushed commit
+- [x] Full suite run: SHA 839b817 result 148 pass, 0 fail
+- [x] Compile checks (PLAN.md section 5, step 3): SHA 839b817 result 13 of 13 pass
+- [x] CI result read for the pushed commit (839b817: 5 of 5 checks success)
 - [ ] PR opened or updated (only when the user asks)
 
 ## Deferred
@@ -67,6 +67,7 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 ## Integrator log
 
 - INT-1: README setCharger() wait time (Deferred 10); resolved, 87f3d78
+- INT-2: final integration; full suite and compile checks pass, no fixes
 
 ## Decisions
 
