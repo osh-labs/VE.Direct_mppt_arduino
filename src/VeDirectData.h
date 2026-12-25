@@ -1,6 +1,7 @@
 // VeDirectData.h
 //
-// Plain-old-data struct holding the most recently parsed VE.Direct Text frame.
+// Plain-old-data struct holding the MPPT fields merged from valid VE.Direct
+// Text frames.
 // Included by VeDirectArduino.h. Contains no Arduino dependencies so it can be
 // used in host-side unit tests.
 //
@@ -11,10 +12,14 @@
 
 #include <stdint.h>
 
-// Snapshot of the fields parsed from a single VE.Direct Text frame.
+// Latest value of each field, merged from all valid VE.Direct Text frames.
+//
+// A frame updates only the members whose label it carries with a readable
+// value. All other members keep their previous value, and a frame that fails
+// validation changes nothing. Use VeDirectFields for per-field state and age.
 //
 // All numeric fields are stored in the base SI-ish units documented below and
-// are left at their zero/default values until the first valid frame arrives.
+// are left at their zero/default values until a valid frame carries the field.
 // Fields not present in a given controller's output remain at zero.
 struct VeDirectData {
     // --- Battery ---
@@ -42,7 +47,7 @@ struct VeDirectData {
 
     // --- Metadata ---
     int     daySequence;      // "Hsds" day sequence number.
-    bool    frameValid;       // true if the last completed frame passed checksum.
+    bool    frameValid;       // true once any frame has passed validation.
 
     VeDirectData()
         : battV_mV(0), battI_mA(0),
