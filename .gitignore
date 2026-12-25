@@ -12,3 +12,4 @@
 # Editor / OS
 .vscode/
 .DS_Store
+.claude/checkpoint.txt
