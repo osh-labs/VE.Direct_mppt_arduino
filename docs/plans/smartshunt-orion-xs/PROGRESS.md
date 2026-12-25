@@ -7,7 +7,7 @@ Current wave: 5 of 5   Max parallel: 3
 
 ## Next step
 
-Finish the S8 review and the Deferred item 10 fix, then run the integrator in mode final.
+Integrator mode final: full suite; then compile checks and CI result.
 
 ## Slices
 
@@ -28,7 +28,7 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 ## Integration
 
 - [x] All slices merged
-- [ ] Deferred items applied
+- [x] Deferred items applied (item 10; items 1 to 9 and 11 deliberately left open)
 - [ ] Full suite run: SHA ______ result ______
 - [ ] Compile checks (PLAN.md section 5, step 3): SHA ______ result ______
 - [ ] CI result read for the pushed commit
@@ -52,7 +52,7 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 
 9. From S7 R2 (nits): async values are stored without the product check; a late HEX error from a poll Get can be charged to the next Set (charger command reports CMD_FAILED although applied)
 
-10. From S9 R1: README "HEX requests" says blocking calls wait up to two timeouts; `setCharger()` does two writes and can take twice that. Fix in final integration (README only)
+10. From S9 R1: README "HEX requests" says blocking calls wait up to two timeouts; `setCharger()` does two writes and can take twice that. Done (INT-1)
 
 11. From S8 (unverified): on `esp32dev`, the default `Serial1` pins may be unusable with `begin(Serial1)`; examples point to `attach()` for custom pins
 
@@ -66,7 +66,7 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 
 ## Integrator log
 
-- None
+- INT-1: README setCharger() wait time (Deferred 10); resolved, 87f3d78
 
 ## Decisions
 
