@@ -7,7 +7,7 @@
 #include <limits.h>  // ULONG_MAX
 
 VeDirectArduino::VeDirectArduino()
-    : _serial(nullptr),
+    : _stream(nullptr),
       _haveFrame(false),
       _lastFrameMs(0),
       _waiting(false),
@@ -16,6 +16,13 @@ VeDirectArduino::VeDirectArduino()
       _expectReg(0),
       _matched(false),
       _errored(false),
+      _reqStatus(HEX_REQ_IDLE),
+      _reqExpectResp(0),
+      _reqReg(0),
+      _reqValue(0),
+      _reqFlags(0),
+      _reqStartMs(0),
+      _reqTimeoutMs(0),
       _asyncCb(nullptr),
       _asyncCtx(nullptr),
       _asyncHead(0),
@@ -28,8 +35,12 @@ VeDirectArduino::VeDirectArduino()
 bool VeDirectArduino::begin(HardwareSerial& serial,
                             unsigned long   baud,
                             unsigned long   timeoutMs) {
-    _serial = &serial;
-    _serial->begin(baud);
+    serial.begin(baud);
+    return attach(serial, timeoutMs);
+}
+
+bool VeDirectArduino::attach(Stream& stream, unsigned long probeTimeoutMs) {
+    _stream = &stream;
 
     _text.reset();
     _hex.reset();
@@ -37,19 +48,31 @@ bool VeDirectArduino::begin(HardwareSerial& serial,
 
     _haveFrame   = false;
     _lastFrameMs = 0;
+    _reqStatus   = HEX_REQ_IDLE;  // a request on the previous stream is void
 
-    // Probe for a valid Text frame.
+    // Probe for a valid Text frame; always make at least one pass.
     unsigned long start = millis();
-    while ((millis() - start) < timeoutMs) {
+    do {
         if (_service()) {
             return true;
         }
-    }
+    } while ((millis() - start) < probeTimeoutMs);
     return false;
 }
 
 bool VeDirectArduino::loop() {
-    return _service();
+    bool validCompleted = _service();
+    // Read the clock again: an async callback may have started the request
+    // after _service() took its sample.
+    if (_reqStatus == HEX_REQ_PENDING &&
+        (millis() - _reqStartMs) >= _reqTimeoutMs) {
+        _reqStatus = HEX_REQ_TIMEOUT;
+    }
+    return validCompleted;
+}
+
+VeReading VeDirectArduino::field(VeDirectFieldId id) const {
+    return _text.fields().reading(id, (uint32_t)millis());
 }
 
 unsigned long VeDirectArduino::msSinceLastFrame() const {
@@ -65,19 +88,20 @@ unsigned long VeDirectArduino::msSinceLastFrame() const {
 
 bool VeDirectArduino::_service() {
     bool validCompleted = false;
-    if (!_serial) {
+    if (!_stream) {
         return false;
     }
-    while (_serial->available() > 0) {
-        int c = _serial->read();
+    const unsigned long now = millis();  // one timestamp for the whole pass
+    while (_stream->available() > 0) {
+        int c = _stream->read();
         if (c < 0) {
             break;
         }
-        if (_text.parse((uint8_t)c)) {
+        if (_text.parse((uint8_t)c, (uint32_t)now)) {
             // A Text frame completed. Record the timestamp only for valid ones.
             if (_text.lastFrameValid()) {
                 _haveFrame   = true;
-                _lastFrameMs = millis();
+                _lastFrameMs = now;
                 validCompleted = true;
             }
         }
@@ -109,8 +133,24 @@ void VeDirectArduino::_handleHexFrame(const VeDirectHexProtocol::Frame& f) {
             _matched   = true;
             return;
         }
-        if (f.respType == VeDirectHex::RSP_ERROR) {
+        if (_isErrorResponse(f.respType)) {
             _errored = true;
+            return;
+        }
+    }
+
+    // The reply type must match too, so that a late Get reply cannot confirm a
+    // Set of the same register.
+    if (_reqStatus == HEX_REQ_PENDING) {
+        if (f.respType == _reqExpectResp && f.hasReg && f.reg == _reqReg) {
+            _reqValue  = f.value;
+            _reqFlags  = f.flags;
+            _reqStatus = (f.flags == VeDirectHex::FLAG_OK) ? HEX_REQ_OK
+                                                           : HEX_REQ_FLAGS;
+            return;
+        }
+        if (_isErrorResponse(f.respType)) {
+            _reqStatus = HEX_REQ_ERROR;
             return;
         }
     }
@@ -119,6 +159,12 @@ void VeDirectArduino::_handleHexFrame(const VeDirectHexProtocol::Frame& f) {
     if (f.respType == VeDirectHex::RSP_ASYNC && f.hasReg) {
         _dispatchAsync(f.reg, f.value);
     }
+}
+
+bool VeDirectArduino::_isErrorResponse(uint8_t respType) {
+    return respType == VeDirectHex::RSP_ERROR ||
+           respType == VeDirectHex::RSP_CHECKSUM_ERROR ||
+           respType == VeDirectHex::RSP_UNKNOWN;
 }
 
 void VeDirectArduino::_dispatchAsync(uint16_t reg, uint32_t value) {
@@ -176,7 +222,7 @@ VeDirectArduino::WaitResult
 VeDirectArduino::_attempt(const uint8_t* frame, size_t len,
                           uint8_t expectResp, bool matchReg, uint16_t reg,
                           unsigned long timeoutMs) {
-    if (!_serial) {
+    if (!_stream) {
         return WAIT_TIMEOUT;
     }
 
@@ -187,8 +233,8 @@ VeDirectArduino::_attempt(const uint8_t* frame, size_t len,
     _matchReg   = matchReg;
     _expectReg  = reg;
 
-    _serial->write(frame, len);
-    _serial->flush();
+    _stream->write(frame, len);
+    _stream->flush();
 
     unsigned long start = millis();
     WaitResult result = WAIT_TIMEOUT;
@@ -205,6 +251,9 @@ VeDirectArduino::_attempt(const uint8_t* frame, size_t len,
 bool VeDirectArduino::_transceive(const uint8_t* frame, size_t len,
                                   uint8_t expectResp, bool matchReg,
                                   uint16_t reg, unsigned long timeoutMs) {
+    if (_reqStatus == HEX_REQ_PENDING) {
+        return false;  // the line is in use; only loop() resolves the request
+    }
     WaitResult r = _attempt(frame, len, expectResp, matchReg, reg, timeoutMs);
     if (r == WAIT_TIMEOUT) {
         r = _attempt(frame, len, expectResp, matchReg, reg, timeoutMs);  // retry once
@@ -249,6 +298,43 @@ bool VeDirectArduino::hexPing(unsigned long timeoutMs) {
 }
 
 // ---------------------------------------------------------------------------
+// Non-blocking request
+// ---------------------------------------------------------------------------
+
+bool VeDirectArduino::_startRequest(const uint8_t* frame, size_t len,
+                                    uint8_t expectResp, uint16_t reg,
+                                    unsigned long timeoutMs) {
+    // _waiting: called from an async callback during a blocking exchange.
+    if (!_stream || _waiting || _reqStatus == HEX_REQ_PENDING) {
+        return false;
+    }
+    _reqExpectResp = expectResp;
+    _reqReg        = reg;
+    _reqValue      = 0;
+    _reqFlags      = 0;
+    _reqTimeoutMs  = timeoutMs;
+
+    _stream->write(frame, len);  // no flush(): it would block until sent
+
+    _reqStartMs = millis();
+    _reqStatus  = HEX_REQ_PENDING;
+    return true;
+}
+
+bool VeDirectArduino::hexRequestGet(uint16_t reg, unsigned long timeoutMs) {
+    uint8_t frame[VeDirectHexProtocol::kMaxFrame];
+    size_t len = VeDirectHexProtocol::buildGet(frame, reg);
+    return _startRequest(frame, len, VeDirectHex::RSP_GET, reg, timeoutMs);
+}
+
+bool VeDirectArduino::hexRequestSet(uint16_t reg, uint32_t value,
+                                    uint8_t valueLen, unsigned long timeoutMs) {
+    uint8_t frame[VeDirectHexProtocol::kMaxFrame];
+    size_t len = VeDirectHexProtocol::buildSet(frame, reg, value, valueLen);
+    return _startRequest(frame, len, VeDirectHex::RSP_SET, reg, timeoutMs);
+}
+
+// ---------------------------------------------------------------------------
 // Convenience methods
 // ---------------------------------------------------------------------------
 
@@ -282,6 +368,15 @@ bool VeDirectArduino::getFirmwareVersion(uint16_t* ver, unsigned long timeoutMs)
         // e.g. 0x0116 -> v1.16. Top two bits of the high byte are the fw type.
         *ver = (uint16_t)(_respFrame.value & 0xFFFF);
     }
+    return true;
+}
+
+bool VeDirectArduino::getFirmwareVersion24(uint32_t* ver24, unsigned long timeoutMs) {
+    uint32_t v = 0;
+    if (!hexGet(VeDirectOrionRegisters::FIRMWARE_VERSION, &v, timeoutMs)) {
+        return false;
+    }
+    if (ver24) *ver24 = (v >> 8) & 0xFFFFFFUL;  // byte 0 is an identifier
     return true;
 }
 
