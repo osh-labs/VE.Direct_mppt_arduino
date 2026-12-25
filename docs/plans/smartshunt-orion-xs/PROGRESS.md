@@ -7,7 +7,7 @@ Current wave: 5 of 5   Max parallel: 3
 
 ## Next step
 
-Wait for S8, S9 and the S7 R2 review; then merge, review (R1), and run final integration.
+Finish the S8 review and the Deferred item 10 fix, then run the integrator in mode final.
 
 ## Slices
 
@@ -20,14 +20,14 @@ Wait for S8, S9 and the S7 R2 review; then merge, review (R1), and run final int
 | S5 | SmartShunt device class | 3 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S5 | c929570 | c929570 | pass | R1 pass. Diff 519 lines (263 tests): 400-line trigger noted, tier kept at R1 as planned |
 | S6 | Orion XS device class | 3 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 pass |
 | S7 | Orion XS HEX polling | 4 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S7 | 107c60c | 107c60c | pass | test_orion_xs must pass unmodified; R2 pass |
-| S8 | Examples and bench projects | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S8 | | | | |
+| S8 | Examples and bench projects | 5 | sonnet | R1 | merged | claude/hopeful-cannon-7uvmg8--S8 | e970d2e | e970d2e | | R1 running. No test dir; 9 of 9 pio ci builds pass on slice branch |
 | S9 | Documentation and metadata | 5 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S9 | ca40ce8 | ca40ce8 | | R1 pass. No test targets; acceptance greps pass on slice branch |
 
 Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank.
 
 ## Integration
 
-- [ ] All slices merged
+- [x] All slices merged
 - [ ] Deferred items applied
 - [ ] Full suite run: SHA ______ result ______
 - [ ] Compile checks (PLAN.md section 5, step 3): SHA ______ result ______
@@ -53,6 +53,8 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 9. From S7 R2 (nits): async values are stored without the product check; a late HEX error from a poll Get can be charged to the next Set (charger command reports CMD_FAILED although applied)
 
 10. From S9 R1: README "HEX requests" says blocking calls wait up to two timeouts; `setCharger()` does two writes and can take twice that. Fix in final integration (README only)
+
+11. From S8 (unverified): on `esp32dev`, the default `Serial1` pins may be unusable with `begin(Serial1)`; examples point to `attach()` for custom pins
 
 ## Blocked
 
