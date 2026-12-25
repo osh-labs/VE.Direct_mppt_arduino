@@ -21,7 +21,7 @@ Wait for S8, S9 and the S7 R2 review; then merge, review (R1), and run final int
 | S6 | Orion XS device class | 3 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 pass |
 | S7 | Orion XS HEX polling | 4 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S7 | 107c60c | 107c60c | pass | test_orion_xs must pass unmodified; R2 pass |
 | S8 | Examples and bench projects | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S8 | | | | |
-| S9 | Documentation and metadata | 5 | sonnet | R1 | merged | claude/hopeful-cannon-7uvmg8--S9 | ca40ce8 | ca40ce8 | | R1 running. No test targets; acceptance greps pass on slice branch |
+| S9 | Documentation and metadata | 5 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S9 | ca40ce8 | ca40ce8 | | R1 pass. No test targets; acceptance greps pass on slice branch |
 
 Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank.
 
@@ -51,6 +51,8 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 8. From S7: the async callback does not pass frame flags, so an async frame with nonzero flags is stored as VALID. Fix needs `src/VeDirectArduino.*`
 
 9. From S7 R2 (nits): async values are stored without the product check; a late HEX error from a poll Get can be charged to the next Set (charger command reports CMD_FAILED although applied)
+
+10. From S9 R1: README "HEX requests" says blocking calls wait up to two timeouts; `setCharger()` does two writes and can take twice that. Fix in final integration (README only)
 
 ## Blocked
 
