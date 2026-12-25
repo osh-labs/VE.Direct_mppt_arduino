@@ -15,8 +15,8 @@ All agents use these exact commands.
 
 - Targeted tests: `pio test -e native -f {test dir name}` (e.g. `-f test_text_parser`)
 - Full suite: `pio test -e native`
-- Lint and types: none configured. Compile check (as in CI): `pio ci --lib="." --board={blues_swan_r5 | adafruit_feather_esp32_v2 | esp32dev} examples/{name}/{name}.ino`
-- Source-to-test mapping: `src/VeDirectTextParser.*` -> `test/test_text_parser/`; `src/VeDirectHexProtocol.*` -> `test/test_hex_protocol/`; other `src/` files have no same-named test directory (run the compile check)
+- Lint and types: none configured. Compile check (as in CI): `pio ci --lib="." --board={blues_swan_r5 | adafruit_feather_esp32_v2 | esp32dev | m5stack-stamps3} examples/{name}/{name}.ino`
+- Source-to-test mapping: `src/VeDirectFields.*` -> `test/test_fields/`; `src/VeDirectTextParser.*` -> `test/test_text_parser/`; `src/VeDirectHexProtocol.*`, `test/mock/Arduino.h` -> `test/test_hex_protocol/`; `src/VeDirectArduino.*` -> `test/test_link/`, `test/test_hex_protocol/`; `src/VeDirectSmartShunt.*` -> `test/test_smartshunt/`; `src/VeDirectOrionXS.*` -> `test/test_orion_xs/`, `test/test_orion_poll/`; `src/VeDirectDeviceRegisters.h`, examples -> compile check
 
 ### Testing policy (all agents)
 

@@ -1,5 +1,7 @@
 # VeDirect_Arduino — Library Specification
 
+> Note: this spec describes the v0.1 MPPT design; multi-device behavior is documented in `README.md`.
+
 **Project:** VeDirect_Arduino — Standalone Arduino Library  
 **Author:** Christopher E. Lee / United Consulting  
 **Status:** Draft — Capture in Progress  
@@ -108,7 +110,7 @@ A complete frame is delimited by the `Checksum` label. The checksum byte is the 
 
 ### 3.2 Parsed Fields
 
-The library parses the following fields from the MPPT 75/15 text frame. Fields not present in a given controller's output are left at their zero/default values. A numeric value must be an optional `-` followed only by decimal digits, and must fit `int32_t`, after conversion to Wh for `H20` and `H22`. Any other value invalidates the frame, as a buffer overflow does (§6.2), so a malformed value is never reported as a reading.
+The library parses the following fields from the MPPT 75/15 text frame. Fields not present in a given controller's output are left at their zero/default values. A numeric value must be an optional `-` followed only by decimal digits, and must fit `int32_t`, after conversion to Wh for `H20` and `H22`. Any other value invalidates the frame, as a buffer overflow does (§6.2), so a malformed value is never reported as a reading. The value `---` is the exception; it marks that one field unavailable and the frame is kept.
 
 | VE.Direct Label | Type | Unit | Library field | Notes |
 |---|---|---|---|---|
