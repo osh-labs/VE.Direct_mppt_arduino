@@ -3,11 +3,11 @@
 Plan: docs/plans/smartshunt-orion-xs/PLAN.md
 Integration branch: claude/hopeful-cannon-7uvmg8   Base: main (0d0093d)
 Updated: 2026-12-25 by orchestrator (dispatch wave 1)
-Current wave: 3 of 5   Max parallel: 3
+Current wave: 4 of 5   Max parallel: 3
 
 ## Next step
 
-Wait for the S6 R2 review, then dispatch S7.
+Wait for S7, review (R2), merge, then dispatch S8 and S9.
 
 ## Slices
 
@@ -18,8 +18,8 @@ Wait for the S6 R2 review, then dispatch S7.
 | S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | merged | claude/hopeful-cannon-7uvmg8--S3 | 3993bfa | | | R0; no test dir; acceptance 2 of 2 on slice branch; GitHub Actions run not yet read |
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S4 | 15c12ec | 15c12ec | pass | Contract: test_link; R2 pass |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S5 | c929570 | c929570 | pass | R1 pass. Diff 519 lines (263 tests): 400-line trigger noted, tier kept at R1 as planned |
-| S6 | Orion XS device class | 3 | opus | R2 | merged | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 running |
-| S7 | Orion XS HEX polling | 4 | opus | R2 | todo | | | | | test_orion_xs must pass unmodified |
+| S6 | Orion XS device class | 3 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 pass |
+| S7 | Orion XS HEX polling | 4 | opus | R2 | dispatched | claude/hopeful-cannon-7uvmg8--S7 | | | | test_orion_xs must pass unmodified |
 | S8 | Examples and bench projects | 5 | sonnet | R1 | todo | | | | | |
 | S9 | Documentation and metadata | 5 | sonnet | R1 | todo | | | | | |
 
@@ -46,6 +46,8 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 
 6. From S6 (unverified on hardware): a Set reply that does not echo the written value counts as not confirmed, so a clamped limit would stay PENDING. Add a step to the bench checklist (S9)
 
+7. From S6 R2 (nits): a PID parsed in the same millisecond as attach is ignored until the next block; no test for the write gate closing while the limit is ACTIVE; `msSinceLimitConfirmed()` keeps the earlier confirmation after attach or a value change
+
 ## Blocked
 
 - None
@@ -70,3 +72,4 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 - 2026-12-25 Slice branches stay local to this container and are not pushed; only the integration branch is pushed (orchestrator)
 - 2026-12-25 Environment: `pip install platformio` (6.2.0) already done (orchestrator)
 - 2026-12-25 S4 deviations accepted by R2: reply type must match the request; requests refused from an async callback during a blocking call; attach/begin reset status to IDLE. S6 told to require a PID seen since attach before writing (stricter than D9 as written) (orchestrator)
+- 2026-12-25 S6 choices accepted by R2, including PID-since-attach for writes and mismatched Set reply not confirming (orchestrator)
