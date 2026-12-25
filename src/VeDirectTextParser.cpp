@@ -4,6 +4,7 @@
 
 #include "VeDirectTextParser.h"
 
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -19,6 +20,7 @@ void VeDirectTextParser::reset() {
     _nameIdx        = 0;
     _valueIdx       = 0;
     _overflow       = false;
+    _badValue       = false;
     _lastFrameValid = false;
     _name[0]        = '\0';
     _value[0]       = '\0';
@@ -33,38 +35,68 @@ void VeDirectTextParser::setHexByteSink(HexByteSink sink, void* ctx) {
 
 // Parse one integer field value with strtol (handles optional sign). VE.Direct
 // numeric fields are plain decimal; hex fields (e.g. PID) are not parsed here.
-static int32_t parseInt(const char* s) {
-    return (int32_t)strtol(s, nullptr, 10);
+// Only an optional '-' and digits that fit int32_t are accepted: zero is a real
+// reading for I, PPV, IL, CS and ERR, so a malformed value must not decode as
+// one. A rejection marks the frame bad (see commitField()).
+bool VeDirectTextParser::parseInt(const char* s, int32_t* out) {
+    // strtol skips leading whitespace, takes a '+' and saturates out of range,
+    // so check the first character and the range as well as the end pointer.
+    const char* digits = (*s == '-') ? s + 1 : s;
+    char* end = nullptr;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if (*digits < '0' || *digits > '9' || *end != '\0' || errno == ERANGE ||
+        v < INT32_MIN || v > INT32_MAX) {
+        _badValue = true;
+        return false;
+    }
+    *out = (int32_t)v;
+    return true;
+}
+
+// 0.01 kWh units -> Wh, rejecting a value the conversion would overflow.
+bool VeDirectTextParser::parseYield(const char* s, int32_t* out) {
+    int32_t v;
+    if (!parseInt(s, &v)) return false;
+    if (v > INT32_MAX / 10 || v < INT32_MIN / 10) {
+        _badValue = true;
+        return false;
+    }
+    *out = v * 10;
+    return true;
 }
 
 void VeDirectTextParser::commitField(const char* name, const char* value) {
     // Map each known VE.Direct label into the scratch struct. Unknown labels
-    // (PID, FW, SER#, etc.) are ignored.
+    // (PID, FW, SER#, etc.) are ignored. A known numeric label whose value does
+    // not parse leaves its field untouched and invalidates the whole frame, as
+    // a buffer overflow does, so data() keeps the last good frame.
+    int32_t v;
     if (strcmp(name, "V") == 0) {
-        _scratch.battV_mV = parseInt(value);
+        if (parseInt(value, &v)) _scratch.battV_mV = v;
     } else if (strcmp(name, "I") == 0) {
-        _scratch.battI_mA = parseInt(value);
+        if (parseInt(value, &v)) _scratch.battI_mA = v;
     } else if (strcmp(name, "VPV") == 0) {
-        _scratch.panelV_mV = parseInt(value);
+        if (parseInt(value, &v)) _scratch.panelV_mV = v;
     } else if (strcmp(name, "PPV") == 0) {
-        _scratch.panelW = parseInt(value);
+        if (parseInt(value, &v)) _scratch.panelW = v;
     } else if (strcmp(name, "IL") == 0) {
-        _scratch.loadI_mA = parseInt(value);
+        if (parseInt(value, &v)) _scratch.loadI_mA = v;
     } else if (strcmp(name, "LOAD") == 0) {
         _scratch.loadOn = (strcmp(value, "ON") == 0);
     } else if (strcmp(name, "CS") == 0) {
-        _scratch.chargeState = (int)parseInt(value);
+        if (parseInt(value, &v)) _scratch.chargeState = (int)v;
     } else if (strcmp(name, "MPPT") == 0) {
-        _scratch.mpptMode = (int)parseInt(value);
+        if (parseInt(value, &v)) _scratch.mpptMode = (int)v;
     } else if (strcmp(name, "ERR") == 0) {
-        _scratch.errorCode = (int)parseInt(value);
+        if (parseInt(value, &v)) _scratch.errorCode = (int)v;
     } else if (strcmp(name, "H20") == 0) {
         // 0.01 kWh units -> Wh: 0.01 kWh = 10 Wh.
-        _scratch.yieldTodayWh = parseInt(value) * 10;
+        if (parseYield(value, &v)) _scratch.yieldTodayWh = v;
     } else if (strcmp(name, "H22") == 0) {
-        _scratch.yieldYesterdayWh = parseInt(value) * 10;
+        if (parseYield(value, &v)) _scratch.yieldYesterdayWh = v;
     } else if (strcmp(name, "HSDS") == 0 || strcmp(name, "Hsds") == 0) {
-        _scratch.daySequence = (int)parseInt(value);
+        if (parseInt(value, &v)) _scratch.daySequence = (int)v;
     }
 }
 
@@ -142,7 +174,7 @@ bool VeDirectTextParser::parse(uint8_t inbyte) {
     case CHECKSUM: {
         // The checksum byte has just been added to _checksum above. A valid
         // frame sums to zero (mod 256).
-        bool valid = (_checksum == 0) && !_overflow;
+        bool valid = (_checksum == 0) && !_overflow && !_badValue;
         _lastFrameValid = valid;
         if (valid) {
             _scratch.frameValid = true;
@@ -152,6 +184,7 @@ bool VeDirectTextParser::parse(uint8_t inbyte) {
         _scratch  = VeDirectData();
         _checksum = 0;
         _overflow = false;
+        _badValue = false;
         _state    = IDLE;
         return true;                        // one frame completed
     }
