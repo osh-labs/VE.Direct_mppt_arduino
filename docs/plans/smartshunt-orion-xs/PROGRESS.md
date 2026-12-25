@@ -1,21 +1,21 @@
 # PROGRESS: SmartShunt and Orion XS support
 
 Plan: docs/plans/smartshunt-orion-xs/PLAN.md
-Integration branch: claude/eager-euler-tk8e57   Base: main (0d0093d)
-Updated: 2026-12-25 by planner (skeleton; the orchestrator owns this file from the first dispatch)
-Current wave: 0 of 5   Max parallel: 3
+Integration branch: claude/hopeful-cannon-7uvmg8   Base: main (0d0093d)
+Updated: 2026-12-25 by orchestrator (dispatch wave 1)
+Current wave: 1 of 5   Max parallel: 3
 
 ## Next step
 
-Dispatch S1, S2, S3 (wave 1).
+Wait for S1, S2, S3; then review S1 (R2), S2 (R1), merge, and dispatch S4.
 
 ## Slices
 
 | ID | Title | Wave | Model | Review | Status | Slice branch | Merge SHA | Tested SHA | Tests | Notes |
 |----|-------|------|-------|--------|--------|--------------|-----------|------------|-------|-------|
-| S1 | Field store and multi-block Text parser | 1 | opus | R2 | todo | | | | | Contract: test_fields, test_text_parser |
-| S2 | Test mock, HEX response code, device register constants | 1 | sonnet | R1 | todo | | | | | Contract: test_hex_protocol |
-| S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | todo | | | | | |
+| S1 | Field store and multi-block Text parser | 1 | opus | R2 | dispatched | claude/hopeful-cannon-7uvmg8--S1 | | | | Contract: test_fields, test_text_parser |
+| S2 | Test mock, HEX response code, device register constants | 1 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S2 | | | | Contract: test_hex_protocol |
+| S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | dispatched | claude/hopeful-cannon-7uvmg8--S3 | | | | |
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | todo | | | | | Contract: test_link |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | todo | | | | | |
 | S6 | Orion XS device class | 3 | opus | R2 | todo | | | | | |
@@ -58,3 +58,6 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 - 2026-12-25 Branch rebased on main 0d0093d at the user's request. D2 amended to keep the malformed-value rule from PR #10: `---` is unavailable, other malformed decimal values reject the block (planner; plan revision 3)
 - 2026-12-25 R2 reviews run on Opus; no R2-fable requested (planner)
 - 2026-12-25 Baseline: `pio test -e native -f test_text_parser` 20 of 20 pass at 0d0093d; `pio ci` for m5stack-stamps3 built BasicTelemetry at 344f499 (planner)
+- 2026-12-25 Integration branch is claude/hopeful-cannon-7uvmg8 (assigned to this session), rebased on claude/eager-euler-tk8e57 at 6c74a0c. Where PLAN.md names eager-euler, read hopeful-cannon (orchestrator)
+- 2026-12-25 Slice branches stay local to this container and are not pushed; only the integration branch is pushed (orchestrator)
+- 2026-12-25 Environment: `pip install platformio` (6.2.0) already done (orchestrator)
