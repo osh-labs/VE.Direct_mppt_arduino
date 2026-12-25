@@ -2,11 +2,11 @@
 
 Plan path: `docs/plans/smartshunt-orion-xs/PLAN.md`
 Integration branch: `claude/eager-euler-tk8e57`. Base: `main` at `344f499`.
-Date: 2026-12-25. Author: planner. Status: design awaiting user approval. No code is written until the user approves section 2.
+Date: 2026-12-25. Revision 2 (adds Orion XS HEX polling, slice S7). Author: planner. Status: design awaiting user approval. No code is written until the user approves section 2.
 
 ## 1. Bottom line
 
-The library gains a per-field data store with validity and age, a multi-block Text parser, a non-blocking HEX request path, and two device classes: `VeDirectSmartShunt` (Text only, no writes) and `VeDirectOrionXS` (telemetry, on/off, temporary current limit). The existing `VeDirectArduino` API, examples, and tests stay valid. The work is 8 slices in 4 waves.
+The library gains a per-field data store with validity and age, a multi-block Text parser, a non-blocking HEX request path, and two device classes: `VeDirectSmartShunt` (Text only, no writes) and `VeDirectOrionXS` (telemetry, on/off, temporary current limit, optional HEX polling). The existing `VeDirectArduino` API, examples, and tests stay valid. The work is 9 slices in 5 waves.
 
 Nothing in this plan is hardware-validated. All test frames are synthetic. The user runs `docs/BENCH_CHECKLIST.md` when the devices arrive.
 
@@ -53,7 +53,7 @@ Differences between the documents and the prompt:
 | Field store | `src/VeDirectFields.*` (new) | One slot per Text label: value in wire units, state, timestamp |
 | Text parser | `src/VeDirectTextParser.*` | Fills the store. Merges per block. Bad checksum changes nothing |
 | Link | `src/VeDirectArduino.*` | Text and HEX on one stream. Existing API, plus `attach()`, `fields()`, non-blocking HEX requests |
-| Device | `src/VeDirectSmartShunt.*`, `src/VeDirectOrionXS.*` (new) | Typed, unit-named accessors. Orion control. Each owns a private link |
+| Device | `src/VeDirectSmartShunt.*`, `src/VeDirectOrionXS.*` (new) | Typed, unit-named accessors. Orion control and optional HEX polling. Each owns a private link |
 
 ### 2.2 Decisions
 
@@ -65,14 +65,16 @@ Differences between the documents and the prompt:
 | D4 | The store keeps wire units. Device accessors convert and name the unit (`_mV`, `_mA`, `_W`, `_Wh`, `_permille`) | One place per conversion |
 | D5 | Non-blocking HEX: one request in flight, resolved by `loop()`, no `flush()`, no automatic retry. Blocking calls stay and return false while a request is pending | Trailer firmware needs a non-blocking path; MPPT users keep the old one |
 | D6 | Orion on/off writes only 0x0200: 1 = on, 4 = off. One write per call. No repeat, no retry | Persistence of 0x0200 is unknown |
-| D7 | Temporary limit: write 0x200E = 0x05, then 0x2015, every 15 s (settable 5 to 30 s). State becomes LOST 55 s after the last confirmed pair. Release writes 0x200E = 0x00 once | Victron times out at 60 s |
+| D7 | Temporary limit: write 0x200E = 0x05, then 0x2015, every 15 s (settable 5 to 30 s). State becomes LOST 55 s after the last confirmed pair. Release writes 0x200E = 0x00 until confirmed, for at most 60 s | Victron times out at 60 s |
 | D8 | The Orion class has no generic HEX write, no 0xEDF0 write, and no way to pass a network-mode value. A `static_assert` checks bit 3 is clear | Bit 3 stores "BMS present" in flash |
 | D9 | Orion writes are sent only after a Text block has shown PID 0xA3F0 or 0xA3F1. Can be turned off | Protects against swapped cables |
 | D10 | `setChargeCurrentLimit()` and `setCharger()` stay unchanged, with stronger comments | API compatibility |
 | D11 | No version bump, tag, release, or PR in this plan | User instruction |
 | D12 | `src/` stays C++11-compatible, heap-free, RTOS-free | Portability rule of the library |
+| D13 | Orion XS HEX polling is opt-in (off by default). It sends Get requests only, at the lowest priority, behind the product-ID gate, and stops while a limit is being released. Polled values carry state and age like Text fields | Text stays the primary source. It is not documented whether Get traffic restarts the 60 s limit timeout |
+| D14 | The SmartShunt class still sends nothing, with polling included for the Orion only | BMV HEX Rev 7: HEX queries pause Text |
 
-RAM cost per instance: about 0.9 kB (53 slots, 9 bytes each, plus a 32-entry block buffer).
+RAM cost per instance: about 0.9 kB (53 slots, 9 bytes each, plus a 32-entry block buffer). The Orion class adds about 0.15 kB for 14 polled slots.
 
 ### 2.3 What the temporary limit is not
 
@@ -100,7 +102,7 @@ The temporary limit can only lower current below the stored limit (0xEDF0). It i
 | `src/VeDirectHexProtocol.*`, `test/mock/Arduino.h` | `test/test_hex_protocol/` |
 | `src/VeDirectArduino.*` | `test/test_link/`, `test/test_hex_protocol/` |
 | `src/VeDirectSmartShunt.*` | `test/test_smartshunt/` |
-| `src/VeDirectOrionXS.*` | `test/test_orion_xs/` |
+| `src/VeDirectOrionXS.*` | `test/test_orion_xs/`, `test/test_orion_poll/` |
 | `src/VeDirectDeviceRegisters.h`, examples | compile check |
 
 ### Wave table
@@ -110,7 +112,8 @@ The temporary limit can only lower current below the stored limit (0xEDF0). It i
 | 1 | S1, S2, S3 |
 | 2 | S4 |
 | 3 | S5, S6 |
-| 4 | S7, S8 |
+| 4 | S7 |
+| 5 | S8, S9 |
 
 ## 4. Slices
 
@@ -341,7 +344,7 @@ Read section 3 first.
 - Test targets: none (no test directory); run the acceptance commands
 - Contract tests: none
 
-Interface exposed (consumed by S7): a sketch may contain one line `// VEDIRECT-CI-BOARDS: <id> [<id> ...]`. CI builds that sketch only for the listed board IDs. A sketch without the line is built for every board.
+Interface exposed (consumed by S8): a sketch may contain one line `// VEDIRECT-CI-BOARDS: <id> [<id> ...]`. CI builds that sketch only for the listed board IDs. A sketch without the line is built for every board.
 
 Changes:
 
@@ -651,13 +654,13 @@ Rules:
 1. Write gate: no HEX write of any kind is sent while `writesAllowed()` is false.
 2. Written registers and values are limited to: 0x0200 with 1 or 4 (1 byte); 0x200E with 0x05 or 0x00 (1 byte); 0x2015 with the limit (2 bytes). The class never writes 0xEDF0, 0xEDE8, 0x0202, or 0x0004. It has no generic HEX write and no access to `_link`.
 3. Put `static_assert((VeDirectOrionRegisters::NETWORK_MODE_EXTERNAL_CONTROL & VeDirectOrionRegisters::NETWORK_MODE_BMS_BIT) == 0, "BMS bit must never be set");` in the `.cpp` file.
-4. `loop()` calls `_link.loop()`, then runs one scheduler step. At most one HEX request is in flight. Priority when idle: charger command, then release write, then limit refresh.
+4. `loop()` calls `_link.loop()`, then runs one scheduler step. At most one HEX request is in flight. Priority when idle: charger command, then release write, then limit refresh. Keep the step in one private method that tries its sources in order; S7 adds a polling source after these three.
 5. `requestChargerEnabled(on)`: returns false if `writesAllowed()` is false or a charger command is pending. Otherwise the status becomes CMD_PENDING and one Set of 0x0200 is sent when the link is free. Reply OK gives CMD_OK. FLAGS, ERROR, or TIMEOUT gives CMD_FAILED. No retry.
 6. `setTemporaryCurrentLimit(mA)`: returns false if `mA > kMaxLimit_mA`. The register value is `mA / 100` (rounded down, so the limit is never above the request). A new or changed value sets the state to PENDING and makes a refresh due, but not sooner than `kMinSequenceGapMs` after the previous sequence started. The same value again changes nothing.
 7. Refresh sequence: Set 0x200E = 0x05; on OK, Set 0x2015 = value; on OK, record the confirmation time, set the state to ACTIVE, and schedule the next sequence `refresh interval` later. Any other result schedules a new sequence after `kRetryMs` and leaves the state as it is.
 8. While the state is ACTIVE and `kLimitLostAfterMs` has passed since the last confirmation, the state becomes LOST. Refresh attempts continue. A confirmed sequence returns it to ACTIVE.
 9. While `writesAllowed()` is false, a requested limit stays PENDING and nothing is sent.
-10. `clearTemporaryCurrentLimit()`: from INACTIVE it does nothing. Otherwise refresh stops, the state becomes RELEASING, and one Set of 0x200E = 0x00 is sent (skipped if `writesAllowed()` is false). Reply OK gives INACTIVE. On any other result, or if the write was skipped, the state becomes INACTIVE once `kDeviceLimitTimeoutMs` has passed since the last confirmation, or at once if there was never a confirmation.
+10. `clearTemporaryCurrentLimit()`: from INACTIVE it does nothing. Otherwise refresh stops, the state becomes RELEASING, and a Set of 0x200E = 0x00 is sent (not sent while `writesAllowed()` is false). Reply OK gives INACTIVE. On any other result the Set is sent again after `kRetryMs`. If no reply OK arrives within `kDeviceLimitTimeoutMs` of the clear call, the state becomes INACTIVE and the retries stop.
 11. The blocking reads call `_link.hexGet` or `_link.getFirmwareVersion24`. `readStoredCurrentLimit_mA` multiplies the 0.1 A register value by 100.
 12. Header comment block, in these words or close to them: "The temporary limit can only reduce current below the stored limit (register 0xEDF0). It ends 60 s after the last refresh, at a controller reset, or when the cable is removed, and the charger then returns to its stored limit. Protect the supply with the stored limit set in VictronConnect. Do not use the temporary limit as a safety function." Also state: persistence of register 0x0200 is not documented, so call `requestChargerEnabled()` on a state change only; none of this is hardware-validated.
 
@@ -672,7 +675,7 @@ Required tests. Decode transmitted frames with `VeDirectHexProtocol` as `decodeT
 - Value change while ACTIVE: the state becomes PENDING, a new pair with the new value starts within 2 s, then ACTIVE.
 - Rounding and range: 19990 mA writes 199; 50001 mA returns false and sends nothing.
 - Parameter error: a 0x2015 reply with flags 0x04 does not give ACTIVE; `lastLimitFlags()` is 0x04.
-- Clear: one Set of 0x200E with value 0x00; reply gives INACTIVE; no later 0x2015 write over 60 s. Without a reply, the state is RELEASING until 60 s after the last confirmation, then INACTIVE.
+- Clear: a Set of 0x200E with value 0x00; reply gives INACTIVE; no later 0x2015 or 0x200E write over 60 s. Without a reply, the Set repeats every 2 to 3 s, the state is RELEASING until 60 s after the clear call, then INACTIVE with no further writes.
 - Charger command: `requestChargerEnabled(false)` sends exactly one Set of 0x0200 with value 4 and length 1; reply gives CMD_OK. `true` sends value 1. With no reply the status is CMD_FAILED after the timeout and the TX frame count is still one. No frame for register 0x0202 is ever sent.
 - Global TX audit over every scenario above: each Set frame targets 0x0200, 0x200E, or 0x2015 only; each 0x200E value is 0x00 or 0x05.
 - Text during control: with a limit active and replies inserted in the middle of Text blocks, every block commits (`invalidBlockCount()` is 0) and telemetry ages stay under 2 s of simulated time.
@@ -687,9 +690,126 @@ Acceptance:
 - `grep -nE "delay\(|flush\(|while *\(.*millis" src/VeDirectOrionXS.cpp` prints nothing.
 - `pio ci --lib="." --board=esp32dev examples/BasicTelemetry/BasicTelemetry.ino 2>&1 | tail -n 40` ends with `[SUCCESS]`.
 
-Out of scope: any other `src/` file, charge-profile registers, voltage set-point 0x2001, remote sense registers, HEX telemetry polling, examples, README.
+Out of scope: any other `src/` file, charge-profile registers, voltage set-point 0x2001, remote sense registers, HEX polling (S7), examples, README.
 
-### S7: Examples and bench projects
+### S7: Orion XS HEX polling
+
+Read section 3 first.
+
+- Goal: Add opt-in periodic HEX Get requests to `VeDirectOrionXS` for values that Text does not carry, and as a second source for those it does, with state and age on every value.
+- Files:
+  - modify `src/VeDirectOrionXS.h`, `src/VeDirectOrionXS.cpp`
+  - create `test/test_orion_poll/test_orion_poll.cpp`
+- Depends on: S6
+- Wave: 4
+- Model: opus
+- Review tier: R2 (changes device-control scheduling; interacts with limit release)
+- Test targets: `pio test -e native -f test_orion_poll`, `pio test -e native -f test_orion_xs`
+- Contract tests: none
+
+Interfaces consumed: the scheduler, write gate, and limit states of `VeDirectOrionXS` (S6); `VeDirectArduino::hexRequestGet`, `hexRequestStatus`, `hexRequestRegister`, `hexRequestValue`, `hexRequestFlags`, `onAsync` (S4); `VeDirectOrionRegisters` (S2); `VeReading`, `VeDirectFieldState`, `VeDirectFields::kAgeNever` (S1).
+
+Interface exposed (additions to `class VeDirectOrionXS`):
+
+```cpp
+enum PollItem : uint16_t {
+    POLL_NONE                = 0x0000,
+    POLL_CHARGER_TEMPERATURE = 0x0001,
+    POLL_DEVICE_MODE         = 0x0002,
+    POLL_OFF_REASON          = 0x0004,
+    POLL_DEVICE_STATE        = 0x0008,
+    POLL_ERROR_CODE          = 0x0010,
+    POLL_INPUT_VOLTAGE       = 0x0020,
+    POLL_INPUT_CURRENT       = 0x0040,
+    POLL_INPUT_POWER         = 0x0080,
+    POLL_OUTPUT_VOLTAGE      = 0x0100,
+    POLL_OUTPUT_CURRENT      = 0x0200,
+    POLL_OUTPUT_POWER        = 0x0400,
+    POLL_STORED_LIMIT        = 0x0800,
+    POLL_NETWORK_MODE        = 0x1000,
+    POLL_ACTIVE_LIMIT        = 0x2000,
+    POLL_STATUS      = 0x0007,   // temperature, device mode, off reason
+    POLL_TELEMETRY   = 0x07F8,   // state, error, input and output V, I, P
+    POLL_LIMIT_CHECK = 0x3800,   // stored limit, network mode, active limit
+    POLL_ALL         = 0x3FFF
+};
+enum : unsigned long {
+    kDefaultPollMs = 5000UL, kMinPollMs = 1000UL, kMaxPollMs = 60000UL, kPollGapMs = 200UL
+};
+
+void setPolling(uint16_t items, unsigned long intervalMs = kDefaultPollMs);  // POLL_NONE stops
+uint16_t pollingItems() const;
+VeReading polled(PollItem item) const;      // exactly one item bit; unit per the table below
+uint32_t pollFailureCount() const;          // poll requests that ended in ERROR or TIMEOUT
+
+VeReading chargerTemperature_centiC() const;   // polled(POLL_CHARGER_TEMPERATURE)
+VeReading polledDeviceMode() const;            // polled(POLL_DEVICE_MODE)
+VeReading polledOffReason() const;             // polled(POLL_OFF_REASON)
+VeReading storedCurrentLimit_mA() const;       // polled(POLL_STORED_LIMIT)
+VeReading activeCurrentLimit_mA() const;       // polled(POLL_ACTIVE_LIMIT)
+VeReading networkMode() const;                 // polled(POLL_NETWORK_MODE)
+```
+
+Poll table (register names are in `VeDirectOrionRegisters`):
+
+| Item | Register | Wire type | Stored value |
+|---|---|---|---|
+| `POLL_CHARGER_TEMPERATURE` | `CHARGER_TEMPERATURE` 0xEDDB | sn16, 0.01 deg C | centi-degrees C, sign-extended from 16 bits |
+| `POLL_DEVICE_MODE` | `DEVICE_MODE` 0x0200 | un8 | as read |
+| `POLL_OFF_REASON` | `DEVICE_OFF_REASON` 0x0207 | un32 | bit mask as read |
+| `POLL_DEVICE_STATE` | `DEVICE_STATE` 0x0201 | un8 | as read |
+| `POLL_ERROR_CODE` | `ERROR_CODE` 0xEDDA | un8 | as read |
+| `POLL_INPUT_VOLTAGE` | `INPUT_VOLTAGE` 0xEDBB | un16, 0.01 V | mV (x10) |
+| `POLL_INPUT_CURRENT` | `INPUT_CURRENT` 0xEDBD | un16, 0.1 A | mA (x100) |
+| `POLL_INPUT_POWER` | `INPUT_POWER` 0xEDBC | un32, 0.01 W | mW (x10) |
+| `POLL_OUTPUT_VOLTAGE` | `OUTPUT_VOLTAGE` 0xED8D | un16, 0.01 V | mV (x10) |
+| `POLL_OUTPUT_CURRENT` | `OUTPUT_CURRENT` 0xED8F | un16, 0.1 A | mA (x100) |
+| `POLL_OUTPUT_POWER` | `OUTPUT_POWER` 0xED8E | un32, 0.01 W | mW (x10) |
+| `POLL_STORED_LIMIT` | `BATTERY_MAX_CURRENT` 0xEDF0 | un16, 0.1 A | mA (x100). Get only |
+| `POLL_NETWORK_MODE` | `NETWORK_MODE` 0x200E | un8 | as read |
+| `POLL_ACTIVE_LIMIT` | `CHARGE_CURRENT_LIMIT` 0x2015 | un16, 0.1 A | mA (x100) |
+
+Rules:
+
+1. Polling is off after construction. `setPolling()` clamps `intervalMs` to `[kMinPollMs, kMaxPollMs]` and ignores bits outside `POLL_ALL`. `setPolling(POLL_NONE)` stops polling; stored values stay and age.
+2. Polling sends Get requests only. It never sends a Set.
+3. No poll request is sent while `writesAllowed()` is false. A Get sent to the wrong device can pause that device's Text output.
+4. Polling is the fourth and last source in the S6 scheduler step. A poll request starts only when no HEX request is in flight, no charger command is waiting, no release write is due, and no limit refresh is due. A poll request already in flight is allowed to finish.
+5. No poll request is sent while `limitState()` is `LIMIT_RELEASING`.
+6. A poll cycle requests the enabled items in ascending bit order, one request at a time, with at least `kPollGapMs` between the end of one poll request and the start of the next. A new cycle starts `intervalMs` after the previous cycle started, or when the previous cycle ends if that is later.
+7. Result handling: OK converts the value as in the table, sets the slot VALID, and stamps it. FLAGS sets the slot `VE_STATE_UNAVAILABLE` with value 0 and stamps it. ERROR or TIMEOUT leaves the slot as it is and adds 1 to `pollFailureCount()`. In every case the cycle goes to the next item.
+8. Async frames: register a callback with `_link.onAsync` in `begin()` and `attach()`. An async frame whose register is in the table updates that slot as an OK reply does, whether or not the item is enabled. Other async frames are dropped.
+9. `polled()` returns a reading with state `VE_STATE_NEVER` and `ageMs == VeDirectFields::kAgeNever` for an argument that is not exactly one item bit, and for a slot never filled.
+10. The S6 behavior is unchanged. `test/test_orion_xs/test_orion_xs.cpp` must pass without modification.
+11. Add to the class header comment: Text is the primary telemetry source and polling is optional; it is not documented whether Get requests restart the charger's 60 s limit timeout, which is why polling stops during release; `LIMIT_LOST` means "not confirmed", and `networkMode()` and `activeCurrentLimit_mA()` give the charger's own view when `POLL_LIMIT_CHECK` is enabled; register values are stored as read, with no "not available" sentinel handling, because the Orion document defines none for these registers.
+
+Required tests (`test/test_orion_poll/test_orion_poll.cpp`; same helpers and synthetic Orion block as `test/test_orion_xs/test_orion_xs.cpp`):
+
+- Off by default: 60 s of simulated time with Text blocks and no control calls gives an empty TX buffer.
+- Gate: with polling enabled, nothing is sent before a block with PID 0xA3F0 arrives, or after a block with PID 0xA389.
+- Cycle: with `setPolling(POLL_STATUS, 5000)` and replies supplied, the TX frames are Get requests for 0xEDDB, 0x0200, 0x0207 in that order, at least 200 ms apart, and the cycle repeats about every 5 s.
+- Conversion: a 0xEDDB reply of 0x0BB8 gives 3000; a reply of 0xFF38 gives -200; 0xEDBB reply 1412 gives 14120 mV; 0xEDBD reply 325 gives 32500 mA; 0xEDBC reply 45900 gives 459000 mW; 0xEDF0 reply 320 gives 32000 mA; 0x0207 reply 0x00000004 is returned unchanged.
+- FLAGS reply (0x01) gives an unavailable reading with value 0. A timeout leaves the earlier value, lets its age grow, and raises `pollFailureCount()` by 1.
+- Priority: with a limit active and `POLL_ALL` enabled at 1000 ms, over 120 s of simulated time the 0x200E and 0x2015 Set pairs are never more than 30 s apart and the limit state stays ACTIVE.
+- Charger command during a poll cycle: the Set of 0x0200 is sent before the next poll Get.
+- Release: after `clearTemporaryCurrentLimit()` with no reply, no Get is sent while the state is RELEASING; polling resumes after INACTIVE.
+- Async: an async frame for 0x0201 with value 5 makes `polled(POLL_DEVICE_STATE)` valid with value 5 while polling is off; an async frame for a register outside the table changes nothing.
+- `polled()` with `POLL_STATUS` (three bits) returns state never.
+- TX audit over every scenario in this file: polling adds no Set frame; every Set targets 0x0200, 0x200E, or 0x2015.
+- Text during polling: with `POLL_ALL` at 1000 ms and replies placed inside Text blocks, every block commits and `invalidBlockCount()` is 0.
+- Non-blocking: `flushCount()` stays 0 and each `loop()` call advances the mock clock by fewer than 20 ms.
+
+Acceptance:
+
+- `pio test -e native -f test_orion_poll 2>&1 | tail -n 40` reports 0 failures.
+- `pio test -e native -f test_orion_xs 2>&1 | tail -n 40` reports 0 failures with the test file unmodified.
+- `grep -nE "delay\(|flush\(|while *\(.*millis" src/VeDirectOrionXS.cpp` prints nothing.
+- `grep -nE "hexRequestSet|hexSet" src/VeDirectOrionXS.cpp` shows no call inside the polling code.
+- `pio ci --lib="." --board=esp32dev examples/BasicTelemetry/BasicTelemetry.ino 2>&1 | tail -n 40` ends with `[SUCCESS]`.
+
+Out of scope: any other `src/` file, `test/test_orion_xs/`, SmartShunt polling, string registers (serial number, model name), history registers, battery temperature and voltage-sense registers, examples, README.
+
+### S8: Examples and bench projects
 
 Read section 3 first.
 
@@ -699,21 +819,21 @@ Read section 3 first.
   - `examples/OrionXS/OrionXS.ino`
   - `examples/DualStampS3/DualStampS3.ino`
   - `bench/stamps3_dual/platformio.ini`, `bench/stamps3_dual/src/main.ino`
-- Depends on: S3, S5, S6
-- Wave: 4
+- Depends on: S3, S5, S6, S7
+- Wave: 5
 - Model: sonnet
 - Review tier: R1 (the Orion example must not write in a loop)
 - Test targets: compile checks in Acceptance
 - Contract tests: none
 
-Interfaces consumed: the full public interfaces of `VeDirectSmartShunt` (S5) and `VeDirectOrionXS` (S6) as declared in `src/VeDirectSmartShunt.h` and `src/VeDirectOrionXS.h`; the CI marker line from S3.
+Interfaces consumed: the full public interfaces of `VeDirectSmartShunt` (S5) and `VeDirectOrionXS` (S6, S7) as declared in `src/VeDirectSmartShunt.h` and `src/VeDirectOrionXS.h`; the CI marker line from S3.
 
 Requirements:
 
 1. Style: follow `examples/BasicTelemetry/BasicTelemetry.ino` (header comment with wiring, `Serial` at 115200, `F()` strings).
 2. `SmartShunt.ino`: `Serial1`, `begin()`. Print voltage, current, power, SOC, consumed Ah, and time-to-go once per second. Print `n/a` when a reading is not valid, `stale` when it is older than 5 s, and `infinite` for time-to-go -1. Show the two-block history values once per minute. Must compile on all four CI boards.
-3. `OrionXS.ino`: `Serial1`, `begin()`. Print input and output values, charge state, and off reason. Serial console commands, one character each: `0` charger off, `1` charger on, `l` set a 10 A temporary limit, `c` clear it, `s` read and print the stored limit. Print `limitState()` on change. Each command makes one request; nothing is written from a timer or from `loop()` directly. The header comment repeats the "not a safety function" text from S6 rule 12. Must compile on all four CI boards.
-4. `DualStampS3.ino`: the first line of the file, before the header comment, is `// VEDIRECT-CI-BOARDS: m5stack-stamps3`. Pin constants at the top: SmartShunt on G4 and G5 (`Serial1`), Orion XS on G1 and G2 (`Serial2`), each with the comment "RX/TX orientation and port wiring not verified: confirm on the bench". Start each port with `SerialN.begin(19200, SERIAL_8N1, rxPin, txPin)`, then call `attach(SerialN)`. Print one combined status line per second. State in the header that `Serial` is the native USB port when built with `-DARDUINO_USB_CDC_ON_BOOT=1`, and that each VE.Direct link should have its own galvanic isolator.
+3. `OrionXS.ino`: `Serial1`, `begin()`. Print input and output values, charge state, and off reason. Serial console commands, one character each: `0` charger off, `1` charger on, `l` set a 10 A temporary limit, `c` clear it, `s` read and print the stored limit, `p` turn HEX polling on (`POLL_STATUS | POLL_LIMIT_CHECK`) or off. Print `limitState()` on change. When polling is on, print the charger temperature and the charger's own network mode and active limit, with `n/a` for readings that are not valid. Each command makes one request; no Set is sent from a timer or from `loop()` directly. The header comment repeats the "not a safety function" text from S6 rule 12. Must compile on all four CI boards.
+4. `DualStampS3.ino`: the first line of the file, before the header comment, is `// VEDIRECT-CI-BOARDS: m5stack-stamps3`. Pin constants at the top: SmartShunt on G4 and G5 (`Serial1`), Orion XS on G1 and G2 (`Serial2`), each with the comment "RX/TX orientation and port wiring not verified: confirm on the bench". Start each port with `SerialN.begin(19200, SERIAL_8N1, rxPin, txPin)`, then call `attach(SerialN)`. Enable `setPolling(VeDirectOrionXS::POLL_STATUS)` on the Orion and include the charger temperature in the output. Print one combined status line per second. State in the header that `Serial` is the native USB port when built with `-DARDUINO_USB_CDC_ON_BOOT=1`, and that each VE.Direct link should have its own galvanic isolator.
 5. `bench/stamps3_dual/platformio.ini`: copy the layout of `bench/feather_v2_basic/platformio.ini` with `board = m5stack-stamps3`, `lib_deps = symlink://../..`, `build_flags = -DARDUINO_USB_CDC_ON_BOOT=1`, `monitor_speed = 115200`. `src/main.ino` is a copy of `DualStampS3.ino`.
 6. No example claims hardware validation. No example writes register 0xEDF0.
 
@@ -729,7 +849,7 @@ Acceptance (each ends with `[SUCCESS]`):
 
 Out of scope: `src/`, tests, CI, README, existing examples and bench projects.
 
-### S8: Documentation and metadata
+### S9: Documentation and metadata
 
 Read section 3 first.
 
@@ -737,8 +857,8 @@ Read section 3 first.
 - Files:
   - modify `README.md`, `keywords.txt`, `library.properties`, `CLAUDE.md`, `VeDirect_Arduino_Spec.md`
   - create `docs/BENCH_CHECKLIST.md`
-- Depends on: S1, S4, S5, S6
-- Wave: 4
+- Depends on: S1, S4, S5, S6, S7
+- Wave: 5
 - Model: sonnet
 - Review tier: R1 (the text makes safety-relevant statements)
 - Test targets: none; run the acceptance commands
@@ -757,10 +877,11 @@ README requirements (keep the existing structure and the MPPT content; add or up
 7. HEX: the non-blocking request API with a short example; the blocking calls and their worst-case wait (two timeouts); Text behavior per device: Orion XS always sends Text; BMV-class devices and MPPT firmware below 1.53 pause Text while HEX queries arrive, which is why the SmartShunt class sends nothing.
 8. Orion XS control: on/off uses register 0x0200 only (1 on, 4 off), persistence unknown, call on change only; firmware version comes from `FWE` or register 0x0102, not `getFirmwareVersion()`; `setCharger()` and `setChargeCurrentLimit()` are MPPT methods and must not be used for dynamic control (0xEDF0 is stored in flash).
 9. Temporary current limit: registers 0x200E = 0x05 and 0x2015; refresh every 15 s; 60 s expiry; effective limit is the lower of 0x2015 and 0xEDF0; the state values; the product-ID write gate; bit 3 of 0x200E is never set and why. A separate note with this meaning: the temporary limit is not a safety function; the supply is protected by the stored limit set in VictronConnect.
-10. UART and pins: `begin()` calls `serial.begin(baud)`; `attach(Stream&)` uses a port the sketch started; ESP32 example with `Serial1.begin(19200, SERIAL_8N1, rx, tx)`; note that arduino-esp32 2.0.17 and the core in PlatformIO `espressif32` 9.0.0 keep earlier pins on `begin(baud)` (source read) and other core versions are not verified, so `attach()` is the recommended path for custom pins; StampS3 board ID `m5stack-stamps3` and the `-DARDUINO_USB_CDC_ON_BOOT=1` flag for USB debug output.
-11. Isolation: the library has no electrical role. Recommend one galvanic isolator per VE.Direct link when one controller connects to more than one Victron device, and state that this is a recommendation to confirm with the Victron manuals. Do not state grounding facts that are not in a Victron document.
-12. Examples table and bench-project table: add the three examples and `bench/stamps3_dual`.
-13. Testing: host tests cover the items in section 6 of this plan; all frames are synthetic; link to `docs/BENCH_CHECKLIST.md`. Update the CI sentence to four boards.
+10. Orion XS HEX polling: off by default; `setPolling()` with the item groups; the poll table with register, unit, and accessor; values carry state and age; Get only; lowest priority; stops during limit release; the product-ID gate applies; it is not documented whether Get requests restart the 60 s limit timeout, so `LIMIT_LOST` means "not confirmed" and `POLL_LIMIT_CHECK` gives the charger's own view; the SmartShunt class has no polling and why.
+11. UART and pins: `begin()` calls `serial.begin(baud)`; `attach(Stream&)` uses a port the sketch started; ESP32 example with `Serial1.begin(19200, SERIAL_8N1, rx, tx)`; note that arduino-esp32 2.0.17 and the core in PlatformIO `espressif32` 9.0.0 keep earlier pins on `begin(baud)` (source read) and other core versions are not verified, so `attach()` is the recommended path for custom pins; StampS3 board ID `m5stack-stamps3` and the `-DARDUINO_USB_CDC_ON_BOOT=1` flag for USB debug output.
+12. Isolation: the library has no electrical role. Recommend one galvanic isolator per VE.Direct link when one controller connects to more than one Victron device, and state that this is a recommendation to confirm with the Victron manuals. Do not state grounding facts that are not in a Victron document.
+13. Examples table and bench-project table: add the three examples and `bench/stamps3_dual`.
+14. Testing: host tests cover the items in section 6 of this plan; all frames are synthetic; link to `docs/BENCH_CHECKLIST.md`. Update the CI sentence to four boards.
 
 `docs/BENCH_CHECKLIST.md`: a table per section with columns Step, Action, Expected, Observed, Pass/Fail. Start with a results header (date, device firmware, library commit) and the note "Redact serial numbers before committing results". Required steps:
 
@@ -768,6 +889,7 @@ README requirements (keep the existing structure and the MPPT content; add or up
 - Orion XS, read: Text labels present, including whether `MODE` is sent; PID 0xA3F0; `FWE` equals register 0x0102; raw reply to the App Version command (`:352`) recorded; raw reply to a bad-checksum frame recorded (nibble 2 expected); Text block count during 5 minutes of one HEX request per second.
 - Orion XS, on/off: off gives `CS 0` and `OR` bit 0x4; on resumes; power-cycle while off and record whether it stays off; Get of 0x0202 recorded (unknown-id flag expected).
 - Orion XS, limit: stored limit read equals VictronConnect; 10 A temporary limit holds measured output at or under 10 A and `CS` stays bulk or absorption; a temporary limit above the stored limit does not raise current; stop the refresh and time the return to the stored limit (about 60 s expected); 30-minute run at the default refresh with the state ACTIVE throughout; after release, 0x200E reads 0, 0xEDE8 reads 0, 0xEDF0 is unchanged, and error 67 is absent.
+- Orion XS, polling: `POLL_ALL` at 1 s for 30 minutes with Text block count, `invalidBlockCount()`, and `pollFailureCount()` recorded; each polled value compared with VictronConnect or a meter; which registers answer with a flag; raw Get reply for 0x2015 when no limit is set; whether async (`:A`) frames start after HEX traffic and for which registers; with a limit active, stop the refresh but keep polling and time the return to the stored limit (this shows whether Get requests keep the limit alive).
 - StampS3 and StamPLC: RX/TX orientation on G4/G5 and G1/G2; whether Port A pins have I2C pull-ups or shared devices; three UARTs plus USB debug together; both devices for 24 hours.
 
 Other files:
@@ -798,15 +920,16 @@ Out of scope: `src/`, tests, examples, CI, version bump, changelog, tag, release
 | `VeDirectDeviceRegisters.h` | S2, S4, S6 | Included once from `VeDirectArduino.h`; S6 uses the named constants, not literals; values match the S2 table |
 | Response nibbles 2 and 3 | S2, S4 | Blocking and non-blocking paths both end at once on these replies |
 | HEX request API | S4, S6 | Names and status values in S6 match the header from S4 |
-| CI marker `VEDIRECT-CI-BOARDS:` | S3, S7 | `DualStampS3.ino` line 1 carries the marker; the CI loop skips it for the three other boards |
-| Public names in documentation | S4, S5, S6, S8 | Every method named in `README.md` and `keywords.txt` exists in `src/` |
-| `CLAUDE.md` mapping | S8 | Mapping line matches the test directories that exist |
+| Orion scheduler | S6, S7 | Polling is the last source; `test_orion_xs` passes unmodified after S7; no Get is sent during RELEASING |
+| CI marker `VEDIRECT-CI-BOARDS:` | S3, S8 | `DualStampS3.ino` line 1 carries the marker; the CI loop skips it for the three other boards |
+| Public names in documentation | S4, S5, S6, S7, S9 | Every method named in `README.md` and `keywords.txt` exists in `src/` |
+| `CLAUDE.md` mapping | S9 | Mapping line matches the test directories that exist |
 | Repository hygiene | all | `git grep -nE "HQ[0-9]{4}"` prints nothing; no new e-mail address or name; no "validated" claim for the new devices |
 
 Final integration, in order:
 
 1. Apply Deferred items from `PROGRESS.md`.
-2. `FULL_SUITE_OK=1 pio test -e native 2>&1 | tail -n 40`. Expected test directories: `test_fields`, `test_text_parser`, `test_hex_protocol`, `test_link`, `test_smartshunt`, `test_orion_xs`.
+2. `FULL_SUITE_OK=1 pio test -e native 2>&1 | tail -n 40`. Expected test directories: `test_fields`, `test_text_parser`, `test_hex_protocol`, `test_link`, `test_smartshunt`, `test_orion_xs`, `test_orion_poll`.
 3. Compile checks: all seven examples for `m5stack-stamps3` with the CDC flag; `BasicTelemetry`, `SmartShunt`, and `OrionXS` for `blues_swan_r5` and `esp32dev`.
 4. Push and read the CI result for the pushed commit (`gh api repos/osh-labs/VE.Direct_mppt_arduino/commits/<sha>/check-runs`). CI covers the full 4-board matrix.
 5. Do not open a PR, tag, or release. Report to the user.
@@ -821,18 +944,19 @@ Final integration, in order:
 | Host test: `---` | S1, S5 |
 | Host test: negative values, TTG -1 | S1, S5 |
 | Host test: bad checksum in one block | S1, S5 |
-| Host test: HEX interleaved with Text | S1, S4, S6 |
+| Host test: HEX interleaved with Text | S1, S4, S6, S7 |
 | Host test: Orion frames | S1, S6 |
-| Host test: limit refresh and expiry | S6 |
-| Examples: SmartShunt, Orion XS, both on one ESP32-S3 | S7 |
+| Host test: limit refresh and expiry | S6; S7 (refresh keeps priority over polling) |
+| Orion XS HEX polling (added by the user, 2026-12-25) | S7; shown in S8; documented in S9 |
+| Examples: SmartShunt, Orion XS, both on one ESP32-S3 | S8 |
 | CI compiles for an ESP32-S3 board | S3 (`m5stack-stamps3`) |
-| README: devices, units, validity, isolation, limit behavior | S8 |
-| Synthetic frames labeled; no hardware-validation claim; bench checklist | C5, C6; S8 |
+| README: devices, units, validity, isolation, limit behavior | S9 |
+| Synthetic frames labeled; no hardware-validation claim; bench checklist | C5, C6; S9 |
 
 ## 7. Open items for the user
 
-1. Approve or change decisions D1 to D12.
+1. Approve or change decisions D1 to D14.
 2. D6: off value 4. The Orion document allows 0 or 4. Say if 0 is preferred.
 3. D9: the write gate needs the Orion to send `PID` in Text. The documents say it does. If the bench shows otherwise, `requireProductMatch(false)` is the workaround.
-4. Not in this plan, by decision: HEX telemetry polling for the Orion (charger temperature 0xEDDB, off reason 0x0207), SmartShunt HEX reads, and string registers (serial number, model name). Ask if any is wanted.
+4. Orion XS HEX polling is now in the plan (S7). Still not in this plan: SmartShunt HEX reads (they can pause its Text output) and string registers (serial number, model name). Ask if either is wanted.
 5. Version number and changelog are left for the release step.

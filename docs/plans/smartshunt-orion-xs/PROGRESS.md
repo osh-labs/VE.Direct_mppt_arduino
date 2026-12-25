@@ -3,7 +3,7 @@
 Plan: docs/plans/smartshunt-orion-xs/PLAN.md
 Integration branch: claude/eager-euler-tk8e57   Base: main (344f499)
 Updated: 2026-12-25 by planner (skeleton; the orchestrator owns this file from the first dispatch)
-Current wave: 0 of 4   Max parallel: 3
+Current wave: 0 of 5   Max parallel: 3
 
 ## Next step
 
@@ -19,8 +19,9 @@ Wait for the user's approval of PLAN.md section 2. Then dispatch S1, S2, S3 (wav
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | todo | | | | | Contract: test_link |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | todo | | | | | |
 | S6 | Orion XS device class | 3 | opus | R2 | todo | | | | | |
-| S7 | Examples and bench projects | 4 | sonnet | R1 | todo | | | | | |
-| S8 | Documentation and metadata | 4 | sonnet | R1 | todo | | | | | |
+| S7 | Orion XS HEX polling | 4 | opus | R2 | todo | | | | | test_orion_xs must pass unmodified |
+| S8 | Examples and bench projects | 5 | sonnet | R1 | todo | | | | | |
+| S9 | Documentation and metadata | 5 | sonnet | R1 | todo | | | | | |
 
 Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank.
 
@@ -52,5 +53,6 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 ## Decisions
 
 - 2026-12-25 No PR, tag, release, or version bump until the user asks (user)
+- 2026-12-25 Orion XS HEX polling added to scope as S7; SmartShunt stays transmit-free (user; plan revision 2)
 - 2026-12-25 R2 reviews run on Opus; no R2-fable requested (planner)
 - 2026-12-25 Baseline before the plan: `pio test -e native -f test_text_parser` 12 of 12 pass at 344f499; `pio ci` for m5stack-stamps3 builds BasicTelemetry (planner)
