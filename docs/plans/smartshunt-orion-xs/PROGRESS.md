@@ -15,7 +15,7 @@ Wait for S1, S2, S3; then review S1 (R2), S2 (R1), merge, and dispatch S4.
 |----|-------|------|-------|--------|--------|--------------|-----------|------------|-------|-------|
 | S1 | Field store and multi-block Text parser | 1 | opus | R2 | dispatched | claude/hopeful-cannon-7uvmg8--S1 | | | | Contract: test_fields, test_text_parser |
 | S2 | Test mock, HEX response code, device register constants | 1 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S2 | 5820507 | 5820507 | pass | Contract: test_hex_protocol; R1 pass |
-| S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | dispatched | claude/hopeful-cannon-7uvmg8--S3 | | | | |
+| S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | merged | claude/hopeful-cannon-7uvmg8--S3 | 3993bfa | | | R0; no test dir; acceptance 2 of 2 on slice branch; GitHub Actions run not yet read |
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | todo | | | | | Contract: test_link |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | todo | | | | | |
 | S6 | Orion XS device class | 3 | opus | R2 | todo | | | | | |
