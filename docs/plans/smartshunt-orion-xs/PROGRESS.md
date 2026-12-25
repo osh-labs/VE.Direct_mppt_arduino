@@ -16,7 +16,7 @@ Wait for S5, S6 and the S4 R2 review; then merge, review, and dispatch S7.
 | S1 | Field store and multi-block Text parser | 1 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S1 | f391b93 | f391b93 | pass | Contract: test_fields, test_text_parser; R2 pass |
 | S2 | Test mock, HEX response code, device register constants | 1 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S2 | 5820507 | 5820507 | pass | Contract: test_hex_protocol; R1 pass |
 | S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | merged | claude/hopeful-cannon-7uvmg8--S3 | 3993bfa | | | R0; no test dir; acceptance 2 of 2 on slice branch; GitHub Actions run not yet read |
-| S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | merged | claude/hopeful-cannon-7uvmg8--S4 | 15c12ec | 15c12ec | pass | Contract: test_link; R2 running |
+| S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S4 | 15c12ec | 15c12ec | pass | Contract: test_link; R2 pass |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S5 | | | | |
 | S6 | Orion XS device class | 3 | opus | R2 | dispatched | claude/hopeful-cannon-7uvmg8--S6 | | | | |
 | S7 | Orion XS HEX polling | 4 | opus | R2 | todo | | | | | test_orion_xs must pass unmodified |
@@ -38,6 +38,9 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 
 1. From S1 (by reading, untested): an unterminated HEX frame starting in the last record before `Checksum` hides that block's end, so the next block is lost too. HEX handling is unchanged by S1
 2. For S9 (R2 nit): a `LOAD` value other than ON/OFF now keeps the previous `loadOn` instead of false; mention with the merged `data()` behavior change
+
+3. For S7 (S4 review): register `onAsync` before `_link.attach()`/`begin()`
+4. From S4 review: HEX error replies carry no register and replies carry no request ID, so a late reply can resolve a newer request
 
 ## Blocked
 
@@ -62,3 +65,4 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 - 2026-12-25 Integration branch is claude/hopeful-cannon-7uvmg8 (assigned to this session), rebased on claude/eager-euler-tk8e57 at 6c74a0c. Where PLAN.md names eager-euler, read hopeful-cannon (orchestrator)
 - 2026-12-25 Slice branches stay local to this container and are not pushed; only the integration branch is pushed (orchestrator)
 - 2026-12-25 Environment: `pip install platformio` (6.2.0) already done (orchestrator)
+- 2026-12-25 S4 deviations accepted by R2: reply type must match the request; requests refused from an async callback during a blocking call; attach/begin reset status to IDLE. S6 told to require a PID seen since attach before writing (stricter than D9 as written) (orchestrator)
