@@ -4,6 +4,7 @@
 
 #include "VeDirectTextParser.h"
 
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -34,17 +35,34 @@ void VeDirectTextParser::setHexByteSink(HexByteSink sink, void* ctx) {
 
 // Parse one integer field value with strtol (handles optional sign). VE.Direct
 // numeric fields are plain decimal; hex fields (e.g. PID) are not parsed here.
-// A value that is empty or carries anything after its digits is rejected:
-// zero is a real reading for I, PPV, IL, CS and ERR, so a malformed value must
-// not decode as one. The rejection marks the frame bad (see commitField()).
+// Only an optional '-' and digits that fit int32_t are accepted: zero is a real
+// reading for I, PPV, IL, CS and ERR, so a malformed value must not decode as
+// one. A rejection marks the frame bad (see commitField()).
 bool VeDirectTextParser::parseInt(const char* s, int32_t* out) {
+    // strtol skips leading whitespace, takes a '+' and saturates out of range,
+    // so check the first character and the range as well as the end pointer.
+    const char* digits = (*s == '-') ? s + 1 : s;
     char* end = nullptr;
+    errno = 0;
     long v = strtol(s, &end, 10);
-    if (end == s || *end != '\0') {
+    if (*digits < '0' || *digits > '9' || *end != '\0' || errno == ERANGE ||
+        v < INT32_MIN || v > INT32_MAX) {
         _badValue = true;
         return false;
     }
     *out = (int32_t)v;
+    return true;
+}
+
+// 0.01 kWh units -> Wh, rejecting a value the conversion would overflow.
+bool VeDirectTextParser::parseYield(const char* s, int32_t* out) {
+    int32_t v;
+    if (!parseInt(s, &v)) return false;
+    if (v > INT32_MAX / 10 || v < INT32_MIN / 10) {
+        _badValue = true;
+        return false;
+    }
+    *out = v * 10;
     return true;
 }
 
@@ -74,9 +92,9 @@ void VeDirectTextParser::commitField(const char* name, const char* value) {
         if (parseInt(value, &v)) _scratch.errorCode = (int)v;
     } else if (strcmp(name, "H20") == 0) {
         // 0.01 kWh units -> Wh: 0.01 kWh = 10 Wh.
-        if (parseInt(value, &v)) _scratch.yieldTodayWh = v * 10;
+        if (parseYield(value, &v)) _scratch.yieldTodayWh = v;
     } else if (strcmp(name, "H22") == 0) {
-        if (parseInt(value, &v)) _scratch.yieldYesterdayWh = v * 10;
+        if (parseYield(value, &v)) _scratch.yieldYesterdayWh = v;
     } else if (strcmp(name, "HSDS") == 0 || strcmp(name, "Hsds") == 0) {
         if (parseInt(value, &v)) _scratch.daySequence = (int)v;
     }

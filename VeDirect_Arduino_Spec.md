@@ -102,7 +102,7 @@ A complete frame is delimited by the `Checksum` label. The checksum byte is the 
 
 ### 3.2 Parsed Fields
 
-The library parses the following fields from the MPPT 75/15 text frame. Fields not present in a given controller's output are left at their zero/default values. A numeric field whose value is empty or is not a plain decimal integer invalidates the frame, as a buffer overflow does (§6.2), so a malformed value is never reported as `0`.
+The library parses the following fields from the MPPT 75/15 text frame. Fields not present in a given controller's output are left at their zero/default values. A numeric value must be an optional `-` followed only by decimal digits, and must fit `int32_t`, after conversion to Wh for `H20` and `H22`. Any other value invalidates the frame, as a buffer overflow does (§6.2), so a malformed value is never reported as a reading.
 
 | VE.Direct Label | Type | Unit | Library field | Notes |
 |---|---|---|---|---|
@@ -701,7 +701,7 @@ Test `VeDirectTextParser` in isolation using synthetic frame data. No hardware r
 | Buffer overflow | Label or value exceeding buffer size | Frame discarded; state machine resets |
 | Multi-frame sequence | N consecutive frames | State resets cleanly between each frame |
 | HEX inside a Text frame | HEX frame between records, or inside a value | Text frame resumes and validates; a corrupt Text byte still fails the checksum (§6.4) |
-| Malformed numeric value | Known numeric label with an empty value or trailing characters (`12x4`), valid checksum | Frame discarded; previous data retained |
+| Malformed numeric value | Known numeric label with an empty value, leading or trailing characters (`+12`, `12x4`), or a value out of range, valid checksum | Frame discarded; previous data retained |
 | All CS values | Synthetic frames with each CS code | Correct `chargeState` integer in struct |
 | Yield conversion | `H20` field with known 0.01kWh value | Correct Wh conversion in struct |
 

@@ -66,6 +66,7 @@ private:
 
     void commitField(const char* name, const char* value);
     bool parseInt(const char* s, int32_t* out);
+    bool parseYield(const char* s, int32_t* out);
 
     State   _state;
     State   _resumeState;              // Text state to return to after a HEX frame
