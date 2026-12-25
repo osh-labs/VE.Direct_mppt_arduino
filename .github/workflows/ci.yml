@@ -28,8 +28,17 @@ jobs:
       fail-fast: false
       matrix:
         # Primary target, the bench-test board (Adafruit Feather ESP32 V2),
-        # and a third architecture to prove portability.
-        board: [ blues_swan_r5, adafruit_feather_esp32_v2, esp32dev ]
+        # a third architecture to prove portability, and the ESP32-S3
+        # (M5Stack StampS3, with USB CDC enabled on boot).
+        include:
+          - board: blues_swan_r5
+            options: ''
+          - board: adafruit_feather_esp32_v2
+            options: ''
+          - board: esp32dev
+            options: ''
+          - board: m5stack-stamps3
+            options: '--project-option="build_flags=-DARDUINO_USB_CDC_ON_BOOT=1"'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,10 +48,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install platformio
+      # A sketch may restrict its boards with one line:
+      #   // VEDIRECT-CI-BOARDS: <id> [<id> ...]
+      # A sketch without that line is built for every board.
       - name: Compile all examples
         run: |
           for ex in examples/*/*.ino; do
+            marker=$(grep -m1 '^[[:space:]]*//[[:space:]]*VEDIRECT-CI-BOARDS:' "$ex" | tr -d '\r' || true)
+            if [ -n "$marker" ]; then
+              boards=$(echo "${marker#*VEDIRECT-CI-BOARDS:}" | tr '\t' ' ')
+              if [[ " $boards " != *" ${{ matrix.board }} "* ]]; then
+                echo "::notice::Skipping $ex: not listed for ${{ matrix.board }}"
+                continue
+              fi
+            fi
             echo "::group::Building $ex for ${{ matrix.board }}"
-            pio ci --lib="." --board=${{ matrix.board }} "$ex"
+            pio ci --lib="." --board=${{ matrix.board }} ${{ matrix.options }} "$ex"
             echo "::endgroup::"
           done
