@@ -7,7 +7,7 @@ Current wave: 3 of 5   Max parallel: 3
 
 ## Next step
 
-Wait for S5, S6 and the S4 R2 review; then merge, review, and dispatch S7.
+Wait for the S6 R2 review, then dispatch S7.
 
 ## Slices
 
@@ -18,7 +18,7 @@ Wait for S5, S6 and the S4 R2 review; then merge, review, and dispatch S7.
 | S3 | CI matrix for the ESP32-S3 | 1 | sonnet | R0 | merged | claude/hopeful-cannon-7uvmg8--S3 | 3993bfa | | | R0; no test dir; acceptance 2 of 2 on slice branch; GitHub Actions run not yet read |
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S4 | 15c12ec | 15c12ec | pass | Contract: test_link; R2 pass |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S5 | c929570 | c929570 | pass | R1 pass. Diff 519 lines (263 tests): 400-line trigger noted, tier kept at R1 as planned |
-| S6 | Orion XS device class | 3 | opus | R2 | dispatched | claude/hopeful-cannon-7uvmg8--S6 | | | | |
+| S6 | Orion XS device class | 3 | opus | R2 | merged | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 running |
 | S7 | Orion XS HEX polling | 4 | opus | R2 | todo | | | | | test_orion_xs must pass unmodified |
 | S8 | Examples and bench projects | 5 | sonnet | R1 | todo | | | | | |
 | S9 | Documentation and metadata | 5 | sonnet | R1 | todo | | | | | |
@@ -43,6 +43,8 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 4. From S4 review: HEX error replies carry no register and replies carry no request ID, so a late reply can resolve a newer request
 
 5. From S5: `isSmartShunt()` can stay true from an old PID after a re-attach until a new PID arrives
+
+6. From S6 (unverified on hardware): a Set reply that does not echo the written value counts as not confirmed, so a clamped limit would stay PENDING. Add a step to the bench checklist (S9)
 
 ## Blocked
 
