@@ -391,8 +391,10 @@ if (vedirect.hexRequestStatus() == VeDirectArduino::HEX_REQ_OK) {
 ```
 
 The blocking calls (`hexGet`, `hexSet`, `hexPing` and the convenience methods)
-wait for up to two timeouts (one retry), 1 s with the default 500 ms. They return
-`false` without transmitting while a non-blocking request is pending.
+wait for up to two timeouts (one retry), 1 s with the default 500 ms.
+`setCharger()` does two writes, so it can wait for up to four timeouts (2 s).
+All of them return `false` without transmitting while a non-blocking request is
+pending.
 
 Text behavior under HEX traffic differs by device:
 
