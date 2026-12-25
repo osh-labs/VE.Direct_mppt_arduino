@@ -87,16 +87,18 @@ Only pins 1, 2, and 3 are used. Pin 4 (+5V) is not connected to the MCU.
 
 ### 3.1 Frame Format
 
-The controller transmits ASCII key-value frames continuously at 1-second intervals. Each frame consists of multiple `\r\n`-terminated label-value lines followed by a checksum line.
+The controller transmits ASCII key-value frames continuously at 1-second intervals. Each frame consists of label-value records, each **opened** by `\r\n`, followed by a `Checksum` record. Shown with the control characters written out:
 
 ```
-:Label\t<value>\r\n
-:Label\t<value>\r\n
+\r\nLabel\t<value>
+\r\nLabel\t<value>
 ...
-Checksum\t<byte>\r\n
+\r\nChecksum\t<byte>
 ```
 
-A complete frame is delimited by the `Checksum` label. The checksum byte is the value that makes the sum of all bytes in the frame (including `Checksum\t`) equal to zero modulo 256.
+Records carry no leading `:`; a `:` starts a HEX frame (§6.4). The checksum byte is the last byte of the frame, and nothing follows it until the next frame's `\r\n`. The byte can take any value, including `\r`, `\n` or `:`.
+
+A complete frame is delimited by the `Checksum` label. The checksum byte is the value that makes the sum of all bytes in the frame (each record's leading `\r\n`, and `Checksum\t`, included) equal to zero modulo 256.
 
 ### 3.2 Parsed Fields
 
