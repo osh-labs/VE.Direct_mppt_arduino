@@ -317,6 +317,322 @@ void test_bad_value_survives_hex_frame() {
     TEST_ASSERT_FALSE(p.lastFrameValid());
 }
 
+// --- Multi-block merge and per-field state -------------------------------
+
+typedef std::vector<std::pair<std::string,std::string>> FieldList;
+
+// SYNTHETIC frame: not captured from hardware
+static FieldList syntheticShuntBlockA() {
+    return {
+        {"PID", "0xA389"}, {"V", "13312"}, {"I", "-5210"}, {"P", "-69"},
+        {"CE", "-12500"}, {"SOC", "975"}, {"TTG", "1420"}, {"Alarm", "OFF"},
+        {"AR", "0"}, {"BMV", "SmartShunt 500A/50mV"}, {"FW", "0413"}, {"MON", "0"},
+    };
+}
+
+// SYNTHETIC frame: not captured from hardware
+static FieldList syntheticShuntBlockB() {
+    return {
+        {"H1", "-98000"}, {"H2", "-12500"}, {"H3", "-45000"}, {"H4", "12"},
+        {"H5", "0"}, {"H6", "-1250000"}, {"H7", "11020"}, {"H8", "14450"},
+        {"H9", "86400"}, {"H10", "3"}, {"H11", "0"}, {"H12", "0"},
+        {"H15", "0"}, {"H16", "0"}, {"H17", "1650"}, {"H18", "1720"},
+    };
+}
+
+// SYNTHETIC frame: not captured from hardware
+static FieldList syntheticOrionBlock() {
+    return {
+        {"PID", "0xA3F0"}, {"FWE", "0112FF"}, {"SER#", "SYNTHETIC00"},
+        {"V", "13420"}, {"I", "32000"}, {"P", "429"}, {"DC_IN_V", "1412"},
+        {"DC_IN_I", "325"}, {"DC_IN_P", "459"}, {"CS", "3"},
+        {"OR", "0x00000000"}, {"ERR", "0"},
+    };
+}
+
+// Replace the value of a label, or append the record if it is not present.
+static FieldList with(FieldList fields, const std::string& label, const std::string& value) {
+    for (auto& kv : fields) {
+        if (kv.first == label) { kv.second = value; return fields; }
+    }
+    fields.push_back({label, value});
+    return fields;
+}
+
+static int feedAt(VeDirectTextParser& p, const std::string& s, uint32_t nowMs) {
+    int frames = 0;
+    for (char c : s) {
+        if (p.parse((uint8_t)c, nowMs)) frames++;
+    }
+    return frames;
+}
+
+static void checkField(const VeDirectTextParser& p, VeDirectFieldId id, int32_t raw) {
+    TEST_ASSERT_EQUAL_INT_MESSAGE(VE_STATE_VALID, p.fields().state(id), VeDirectFields::label(id));
+    TEST_ASSERT_EQUAL_INT32_MESSAGE(raw, p.fields().raw(id), VeDirectFields::label(id));
+}
+
+// Every value, state and stamp must match.
+static void checkStoreEqual(const VeDirectFields& a, const VeDirectFields& b) {
+    for (int i = 0; i < VE_FIELD_COUNT; ++i) {
+        const VeDirectFieldId id = (VeDirectFieldId)i;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(a.state(id), b.state(id), VeDirectFields::label(id));
+        TEST_ASSERT_EQUAL_INT32_MESSAGE(a.raw(id), b.raw(id), VeDirectFields::label(id));
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(a.ageMs(id, 100000), b.ageMs(id, 100000),
+                                         VeDirectFields::label(id));
+    }
+}
+
+void test_two_blocks_merge() {
+    VeDirectTextParser p;
+    feedAt(p, makeFrame(syntheticShuntBlockA()), 1000);
+    TEST_ASSERT_EQUAL_INT(VE_STATE_NEVER, p.fields().state(VE_FIELD_H1));
+    feedAt(p, makeFrame(syntheticShuntBlockB()), 1500);
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+
+    checkField(p, VE_FIELD_PID, 0xA389);
+    checkField(p, VE_FIELD_V, 13312);
+    checkField(p, VE_FIELD_SOC, 975);
+    checkField(p, VE_FIELD_TTG, 1420);
+    checkField(p, VE_FIELD_ALARM, 0);
+    checkField(p, VE_FIELD_FW, 413);
+    checkField(p, VE_FIELD_H1, -98000);
+    checkField(p, VE_FIELD_H6, -1250000);
+    checkField(p, VE_FIELD_H18, 1720);
+    TEST_ASSERT_EQUAL_INT32(13312, p.data().battV_mV);  // legacy struct merges too
+    TEST_ASSERT_EQUAL_INT32(-5210, p.data().battI_mA);
+}
+
+void test_block_stamps_are_independent() {
+    VeDirectTextParser p;
+    feedAt(p, makeFrame(syntheticShuntBlockA()), 1000);
+    feedAt(p, makeFrame(syntheticShuntBlockB()), 1500);
+    TEST_ASSERT_EQUAL_UINT32(1000, p.fields().ageMs(VE_FIELD_V, 2000));
+    TEST_ASSERT_EQUAL_UINT32(500,  p.fields().ageMs(VE_FIELD_H1, 2000));
+
+    feedAt(p, makeFrame(with(syntheticShuntBlockA(), "V", "13000")), 2000);
+    checkField(p, VE_FIELD_V, 13000);
+    TEST_ASSERT_EQUAL_UINT32(0, p.fields().ageMs(VE_FIELD_V, 2000));
+    checkField(p, VE_FIELD_H1, -98000);
+    checkField(p, VE_FIELD_H17, 1650);
+    TEST_ASSERT_EQUAL_UINT32(500, p.fields().ageMs(VE_FIELD_H1, 2000));
+}
+
+void test_dashes_mark_field_unavailable() {
+    const VeDirectFieldId ids[] = {VE_FIELD_SOC, VE_FIELD_CE, VE_FIELD_TTG, VE_FIELD_T};
+    VeDirectTextParser p;
+    const FieldList good = with(syntheticShuntBlockA(), "T", "21");
+    feedAt(p, makeFrame(good), 1000);
+
+    FieldList dashes = with(with(good, "V", "12900"), "I", "150");
+    for (VeDirectFieldId id : ids) dashes = with(dashes, VeDirectFields::label(id), "---");
+    feedAt(p, makeFrame(dashes), 2000);
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    for (VeDirectFieldId id : ids) {
+        TEST_ASSERT_EQUAL_INT(VE_STATE_UNAVAILABLE, p.fields().state(id));
+        TEST_ASSERT_EQUAL_INT32(0, p.fields().raw(id));
+        TEST_ASSERT_EQUAL_UINT32(0, p.fields().ageMs(id, 2000));
+    }
+    checkField(p, VE_FIELD_V, 12900);
+    checkField(p, VE_FIELD_I, 150);
+
+    feedAt(p, makeFrame(good), 3000);
+    checkField(p, VE_FIELD_SOC, 975);
+    checkField(p, VE_FIELD_CE, -12500);
+    checkField(p, VE_FIELD_TTG, 1420);
+    checkField(p, VE_FIELD_T, 21);
+}
+
+void test_dashes_keep_legacy_value() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(sampleFields()));
+    feedAll(p, makeFrame(with(sampleFields(), "V", "---")));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT(VE_STATE_UNAVAILABLE, p.fields().state(VE_FIELD_V));
+    TEST_ASSERT_EQUAL_INT32(26201, p.data().battV_mV);
+}
+
+// The checksum passes, but one decimal value rejects the whole block.
+static void checkBlockRejected(const FieldList& base, const char* label, const char* value) {
+    VeDirectTextParser p;
+    feedAt(p, makeFrame(base), 1000);
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    const VeDirectFields before = p.fields();
+    const int32_t legacyV = p.data().battV_mV;
+
+    feedAt(p, makeFrame(with(with(base, "V", "1"), label, value)), 2000);
+    TEST_ASSERT_FALSE(p.lastFrameValid());
+    checkStoreEqual(before, p.fields());
+    TEST_ASSERT_EQUAL_INT32(legacyV, p.data().battV_mV);
+}
+
+void test_malformed_dec_rejects_block() {
+    checkBlockRejected(syntheticShuntBlockA(), "SOC", "--");
+    checkBlockRejected(syntheticShuntBlockA(), "SOC", "97x");
+}
+
+void test_scale_guard_rejects_block() {
+    checkBlockRejected(syntheticShuntBlockB(), "H17", "214748365");
+    checkBlockRejected(syntheticShuntBlockB(), "H17", "-214748365");
+    checkBlockRejected(syntheticOrionBlock(), "DC_IN_I", "21474837");
+
+    VeDirectTextParser p;  // the largest values that still scale are accepted
+    feedAll(p, makeFrame(with(syntheticShuntBlockB(), "H17", "214748364")));
+    checkField(p, VE_FIELD_H17, 214748364);
+    feedAll(p, makeFrame(with(syntheticOrionBlock(), "DC_IN_I", "21474836")));
+    checkField(p, VE_FIELD_DC_IN_I, 21474836);
+}
+
+void test_unreadable_pid_keeps_block() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(with(syntheticShuntBlockA(), "PID", "0xZZ")));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT(VE_STATE_UNAVAILABLE, p.fields().state(VE_FIELD_PID));
+    checkField(p, VE_FIELD_V, 13312);
+}
+
+void test_negative_values() {
+    VeDirectTextParser p;
+    FieldList fields = with(with(syntheticShuntBlockA(), "T", "-12"), "MON", "-9");
+    feedAll(p, makeFrame(with(fields, "TTG", "-1")));
+    checkField(p, VE_FIELD_I, -5210);
+    checkField(p, VE_FIELD_P, -69);
+    checkField(p, VE_FIELD_CE, -12500);
+    checkField(p, VE_FIELD_T, -12);
+    checkField(p, VE_FIELD_MON, -9);
+    checkField(p, VE_FIELD_TTG, -1);
+}
+
+void test_corrupted_block_changes_nothing() {
+    VeDirectTextParser p;
+    feedAt(p, makeFrame(syntheticShuntBlockA()), 1000);
+    feedAt(p, makeFrame(syntheticShuntBlockB()), 1500);
+    const VeDirectFields before = p.fields();
+
+    std::string bad = makeFrame(with(syntheticShuntBlockB(), "H4", "13"));
+    bad[bad.find("H7\t") + 3] = '9';
+    TEST_ASSERT_EQUAL_INT(1, feedAt(p, bad, 2000));
+    TEST_ASSERT_FALSE(p.lastFrameValid());
+    checkStoreEqual(before, p.fields());
+}
+
+void test_orion_block() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(syntheticOrionBlock()));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    checkField(p, VE_FIELD_PID, 0xA3F0);
+    checkField(p, VE_FIELD_FWE, 0x0112FF);
+    checkField(p, VE_FIELD_V, 13420);
+    checkField(p, VE_FIELD_DC_IN_V, 1412);
+    checkField(p, VE_FIELD_DC_IN_I, 325);
+    checkField(p, VE_FIELD_DC_IN_P, 459);
+    checkField(p, VE_FIELD_CS, 3);
+    checkField(p, VE_FIELD_OR, 0);
+
+    feedAll(p, makeFrame(with(with(syntheticOrionBlock(), "CS", "11"), "OR", "0x00000081")));
+    checkField(p, VE_FIELD_CS, 11);
+    checkField(p, VE_FIELD_OR, 0x81);
+}
+
+void test_hex_inside_shunt_block() {
+    VeDirectTextParser p;
+    std::string frame = makeFrame(syntheticShuntBlockA());
+    frame.insert(frame.find("SOC\t9") + 5, kHexLine);
+    TEST_ASSERT_EQUAL_INT(1, feedAll(p, frame));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    checkField(p, VE_FIELD_SOC, 975);
+    checkField(p, VE_FIELD_MON, 0);
+}
+
+void test_unterminated_hex_costs_one_block() {
+    VeDirectTextParser p;
+    std::string frame = makeFrame(with(syntheticShuntBlockA(), "V", "1"));
+    frame.insert(frame.find("SOC\t9") + 5, ":A01020005");  // the '\n' was lost
+    feedAll(p, frame);
+    TEST_ASSERT_EQUAL_UINT32(0, p.validBlockCount());
+    TEST_ASSERT_EQUAL_INT(VE_STATE_NEVER, p.fields().state(VE_FIELD_V));
+
+    feedAll(p, makeFrame(syntheticShuntBlockA()));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    checkField(p, VE_FIELD_V, 13312);
+}
+
+void test_alarm_mixed_case() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(with(syntheticShuntBlockA(), "Alarm", "On")));
+    checkField(p, VE_FIELD_ALARM, 1);
+}
+
+void test_unknown_label_ignored() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(with(syntheticShuntBlockA(), "XYZ", "not a number")));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    checkField(p, VE_FIELD_V, 13312);
+}
+
+// SYNTHETIC frame: not captured from hardware
+static FieldList syntheticDistinctLabels(int count) {
+    FieldList fields;
+    for (int i = 0; i < count; ++i) {
+        const VeDirectFieldId id = (VeDirectFieldId)i;
+        VeDirectFieldId   found;
+        VeDirectFieldKind kind;
+        VeDirectFields::lookup(VeDirectFields::label(id), &found, &kind);
+        fields.push_back({VeDirectFields::label(id), kind == VE_KIND_ONOFF ? "ON" : "1"});
+    }
+    return fields;
+}
+
+void test_block_buffer_limit() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(syntheticDistinctLabels(33)));
+    TEST_ASSERT_FALSE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT(VE_STATE_NEVER, p.fields().state(VE_FIELD_V));
+
+    // 32 fit, and repeating one of them does not need another entry.
+    FieldList full = syntheticDistinctLabels(32);
+    full.push_back({"V", "2"});
+    feedAll(p, makeFrame(full));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    checkField(p, VE_FIELD_V, 2);
+    checkField(p, (VeDirectFieldId)31, 1);
+}
+
+void test_legacy_yield_survives_other_block() {
+    VeDirectTextParser p;
+    feedAll(p, makeFrame(sampleFields()));
+    feedAll(p, makeFrame({{"V", "26000"}}));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT32(26000, p.data().battV_mV);
+    TEST_ASSERT_EQUAL_INT32(120, p.data().yieldTodayWh);
+    TEST_ASSERT_TRUE(p.data().loadOn);
+}
+
+void test_counters_and_reset() {
+    VeDirectTextParser p;
+    TEST_ASSERT_EQUAL_UINT32(0, p.validBlockCount());
+    TEST_ASSERT_EQUAL_UINT32(0, p.invalidBlockCount());
+    feedAll(p, makeFrame(syntheticShuntBlockA()));
+    feedAll(p, makeFrame(syntheticShuntBlockB()));
+    std::string bad = makeFrame(syntheticShuntBlockA());
+    bad[bad.size() - 1] = (char)(bad[bad.size() - 1] + 1);
+    feedAll(p, bad);
+    TEST_ASSERT_EQUAL_UINT32(2, p.validBlockCount());
+    TEST_ASSERT_EQUAL_UINT32(1, p.invalidBlockCount());
+
+    // reset() drops the block in progress and keeps everything committed.
+    feedAll(p, "\r\nVS\t5000\r\nV\t1\r\n");
+    p.reset();
+    TEST_ASSERT_EQUAL_UINT32(2, p.validBlockCount());
+    TEST_ASSERT_EQUAL_UINT32(1, p.invalidBlockCount());
+    checkField(p, VE_FIELD_V, 13312);
+    TEST_ASSERT_EQUAL_INT32(13312, p.data().battV_mV);
+    feedAll(p, makeFrame(syntheticShuntBlockB()));
+    TEST_ASSERT_TRUE(p.lastFrameValid());
+    TEST_ASSERT_EQUAL_INT(VE_STATE_NEVER, p.fields().state(VE_FIELD_VS));
+    checkField(p, VE_FIELD_V, 13312);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_valid_frame);
@@ -339,5 +655,22 @@ int main(int, char**) {
     RUN_TEST(test_int32_limits_accepted);
     RUN_TEST(test_leading_chars_rejected);
     RUN_TEST(test_bad_value_survives_hex_frame);
+    RUN_TEST(test_two_blocks_merge);
+    RUN_TEST(test_block_stamps_are_independent);
+    RUN_TEST(test_dashes_mark_field_unavailable);
+    RUN_TEST(test_dashes_keep_legacy_value);
+    RUN_TEST(test_malformed_dec_rejects_block);
+    RUN_TEST(test_scale_guard_rejects_block);
+    RUN_TEST(test_unreadable_pid_keeps_block);
+    RUN_TEST(test_negative_values);
+    RUN_TEST(test_corrupted_block_changes_nothing);
+    RUN_TEST(test_orion_block);
+    RUN_TEST(test_hex_inside_shunt_block);
+    RUN_TEST(test_unterminated_hex_costs_one_block);
+    RUN_TEST(test_alarm_mixed_case);
+    RUN_TEST(test_unknown_label_ignored);
+    RUN_TEST(test_block_buffer_limit);
+    RUN_TEST(test_legacy_yield_survives_other_block);
+    RUN_TEST(test_counters_and_reset);
     return UNITY_END();
 }
