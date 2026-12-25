@@ -485,6 +485,29 @@ void test_interleaved_text_and_hex() {
     TEST_ASSERT_EQUAL_INT32(13500, ve.data().battV_mV);  // second Text frame
 }
 
+void test_hex_inside_text_frame() {
+    HardwareSerial serial;
+    VeDirectArduino ve;
+    ve.begin(serial, 19200, 3);
+
+    AsyncCapture cap;
+    ve.onAsync(asyncCb, &cap);
+
+    // An async HEX frame arriving in the middle of a Text frame (spec §6.4):
+    // the callback fires and the Text frame still completes.
+    std::string text = makeTextFrame(12800);
+    std::string stream = text.substr(0, 6) +   // "\r\nV\t12"
+        makeHexFrame(VeDirectHex::RSP_ASYNC, {0x01, 0x02, 0x00, 0x05}) +
+        text.substr(6);
+    serial.injectRx(stream);
+
+    ve.loop();
+
+    TEST_ASSERT_EQUAL_INT(1, cap.count);
+    TEST_ASSERT_EQUAL_UINT32(5, cap.lastValue);
+    TEST_ASSERT_EQUAL_INT32(12800, ve.data().battV_mV);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_build_get_matches_doc_example);
@@ -513,5 +536,6 @@ int main(int, char**) {
     RUN_TEST(test_async_callback);
     RUN_TEST(test_async_queue_overflow);
     RUN_TEST(test_interleaved_text_and_hex);
+    RUN_TEST(test_hex_inside_text_frame);
     return UNITY_END();
 }

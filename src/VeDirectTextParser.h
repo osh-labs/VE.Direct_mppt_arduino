@@ -9,7 +9,8 @@
 // is seen outside of the Text checksum byte, subsequent bytes (through the
 // terminating '\n') are handed to an optional "hex byte sink" instead of being
 // parsed as Text. This is how Text and HEX frames sharing one UART are
-// demultiplexed (spec §6.4).
+// demultiplexed (spec §6.4). A Text frame interrupted by a HEX frame resumes
+// where it left off once the HEX frame's '\n' arrives.
 //
 // Part of the VeDirect_Arduino library. MIT licensed.
 
@@ -66,6 +67,7 @@ private:
     void commitField(const char* name, const char* value);
 
     State   _state;
+    State   _resumeState;              // Text state to return to after a HEX frame
     uint8_t _checksum;                 // running 8-bit sum of the current frame
     char    _name[kNameMax];
     uint8_t _nameIdx;
