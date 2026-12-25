@@ -3,11 +3,11 @@
 Plan: docs/plans/smartshunt-orion-xs/PLAN.md
 Integration branch: claude/hopeful-cannon-7uvmg8   Base: main (0d0093d)
 Updated: 2026-12-25 by orchestrator (dispatch wave 1)
-Current wave: 4 of 5   Max parallel: 3
+Current wave: 5 of 5   Max parallel: 3
 
 ## Next step
 
-Wait for S7, review (R2), merge, then dispatch S8 and S9.
+Wait for S8, S9 and the S7 R2 review; then merge, review (R1), and run final integration.
 
 ## Slices
 
@@ -19,9 +19,9 @@ Wait for S7, review (R2), merge, then dispatch S8 and S9.
 | S4 | Link: attach, field access, non-blocking HEX | 2 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S4 | 15c12ec | 15c12ec | pass | Contract: test_link; R2 pass |
 | S5 | SmartShunt device class | 3 | sonnet | R1 | verified | claude/hopeful-cannon-7uvmg8--S5 | c929570 | c929570 | pass | R1 pass. Diff 519 lines (263 tests): 400-line trigger noted, tier kept at R1 as planned |
 | S6 | Orion XS device class | 3 | opus | R2 | verified | claude/hopeful-cannon-7uvmg8--S6 | 52a7c07 | 52a7c07 | pass | R2 pass |
-| S7 | Orion XS HEX polling | 4 | opus | R2 | dispatched | claude/hopeful-cannon-7uvmg8--S7 | | | | test_orion_xs must pass unmodified |
-| S8 | Examples and bench projects | 5 | sonnet | R1 | todo | | | | | |
-| S9 | Documentation and metadata | 5 | sonnet | R1 | todo | | | | | |
+| S7 | Orion XS HEX polling | 4 | opus | R2 | merged | claude/hopeful-cannon-7uvmg8--S7 | 107c60c | 107c60c | pass | test_orion_xs must pass unmodified; R2 running |
+| S8 | Examples and bench projects | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S8 | | | | |
+| S9 | Documentation and metadata | 5 | sonnet | R1 | dispatched | claude/hopeful-cannon-7uvmg8--S9 | | | | |
 
 Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank.
 
@@ -47,6 +47,8 @@ Status: todo, dispatched, merged, verified, blocked. Tests: pass, fail, or blank
 6. From S6 (unverified on hardware): a Set reply that does not echo the written value counts as not confirmed, so a clamped limit would stay PENDING. Add a step to the bench checklist (S9)
 
 7. From S6 R2 (nits): a PID parsed in the same millisecond as attach is ignored until the next block; no test for the write gate closing while the limit is ACTIVE; `msSinceLimitConfirmed()` keeps the earlier confirmation after attach or a value change
+
+8. From S7: the async callback does not pass frame flags, so an async frame with nonzero flags is stored as VALID. Fix needs `src/VeDirectArduino.*`
 
 ## Blocked
 
